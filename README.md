@@ -1,0 +1,196 @@
+# The Safe
+
+The Safe is a local-first personal finance tracker for accounts, transactions, transfers, budgets, recurring rules, tax markers, CSV import/export, and full local backups.
+
+## Stack
+
+- React + TypeScript + Vite
+- Express local API
+- SQLite database on the local filesystem
+- Recharts for dashboard and trend charts
+- Vitest for financial logic tests
+- Docker and Docker Compose for repeatable local deployment
+
+No cloud services, external financial APIs, telemetry, or analytics are required.
+
+## Local Development
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Run the API and Vite dev server:
+
+```bash
+npm run dev
+```
+
+Open:
+
+```text
+http://localhost:5173
+```
+
+The local API runs on `http://localhost:3001` in development. Local data is stored by default in:
+
+```text
+./data/the-safe.db
+```
+
+Override the data directory:
+
+```bash
+DATA_DIR=/path/to/local/data npm run dev:server
+```
+
+Override the exact SQLite file:
+
+```bash
+DATABASE_PATH=/path/to/local/data/the-safe.db npm run dev:server
+```
+
+## Docker
+
+Build and run:
+
+```bash
+docker compose up --build
+```
+
+Open:
+
+```text
+http://localhost:3000
+```
+
+Docker stores app data in the named volume `safe-data`, mounted inside the container at:
+
+```text
+/app/data
+```
+
+The SQLite database defaults to:
+
+```text
+/app/data/the-safe.db
+```
+
+The container uses these environment variables:
+
+- `PORT`: container HTTP port, default `3000`
+- `DATA_DIR`: local app data directory inside the container, default `/app/data`
+- `DATABASE_PATH`: SQLite database path, default `/app/data/the-safe.db`
+- `APP_MODE`: app mode label shown by health checks, default `local`
+- `SAFE_PORT`: host port used by Docker Compose, default `3000`
+
+Change the host port:
+
+```bash
+SAFE_PORT=8080 docker compose up --build
+```
+
+Then open `http://localhost:8080`.
+
+## Docker Operations
+
+Stop the app:
+
+```bash
+docker compose down
+```
+
+View logs:
+
+```bash
+docker compose logs -f app
+```
+
+Rebuild:
+
+```bash
+docker compose up --build
+```
+
+Reset Docker data with warning:
+
+```bash
+docker compose down -v
+```
+
+That deletes the `safe-data` volume and permanently removes the local Docker data set unless you have a backup.
+
+## Backup And Restore
+
+In the app, open `Backup / Restore`.
+
+- `Download Backup` exports the complete app state as JSON.
+- Restore accepts a previously exported JSON backup and replaces the current local data file.
+- CSV export is available from `Import / Export`, but CSV is not a full backup.
+
+Back up the Docker volume manually:
+
+```bash
+docker run --rm -v the-safe_safe-data:/data -v "%cd%":/backup alpine tar czf /backup/the-safe-data-backup.tgz -C /data .
+```
+
+Restore the Docker volume manually:
+
+```bash
+docker compose down
+docker volume create the-safe_safe-data
+docker run --rm -v the-safe_safe-data:/data -v "%cd%":/backup alpine sh -c "cd /data && tar xzf /backup/the-safe-data-backup.tgz"
+docker compose up
+```
+
+On macOS or Linux, replace `%cd%` with `$(pwd)`.
+
+## Tests
+
+Run financial logic tests:
+
+```bash
+npm test
+```
+
+Run type checks:
+
+```bash
+npm run typecheck
+```
+
+Build production assets:
+
+```bash
+npm run build
+```
+
+## Implemented Workflows
+
+- Create, edit, and archive accounts
+- Store normalized finance records in SQLite with foreign keys, check constraints, indexes, and migrations
+- Track calculated account balances and total net worth
+- Add, edit, delete, duplicate, search, and filter transactions
+- Add income, expenses, refunds, adjustments, investment contributions, and transfers
+- Enter one-off income deposits with percentage or fixed allocations across accounts
+- Track income source, deposit group metadata, source totals by date range, and all-time source totals
+- Keep transfers out of income, spending, and savings-rate calculations
+- Categorize and tag transactions
+- Manage categories and tags, including category merge
+- Set monthly budgets and compare budgeted vs actual spending
+- Create recurring rules with fixed or percentage account allocations
+- Preserve recurring rule version snapshots when future rule amounts or allocations change
+- Preview upcoming recurring transactions and projected allocation totals
+- Reconcile accounts by month
+- View dashboard cards, recent transactions, trend insights, net worth charts, cash flow charts, spending charts, and tax summaries
+- Export transactions to CSV, including income source and deposit group metadata
+- Import CSV files with column mapping, income source mapping, preview, and duplicate detection
+- Export and restore complete JSON backups
+- Run locally through Docker Compose with persistent data volume
+
+## Known Limitations
+
+- CSV import handles common bank files, but unusual date formats or separate debit/credit columns may need manual column selection or future mapper presets.
+- Password protection and local encryption are represented as settings placeholders; encryption is not implemented yet.
+- Recurring previews do not automatically materialize future transactions. They are projected until manually entered or imported.

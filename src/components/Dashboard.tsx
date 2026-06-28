@@ -1,0 +1,260 @@
+import { CalendarDays } from "lucide-react";
+import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { ViewId } from "../App";
+import type { AppData } from "../shared/types";
+import {
+  budgetPerformance,
+  currency,
+  dashboardSummary,
+  monthKey,
+  netWorthTimeline,
+  nextTaxFilingDeadline,
+  recurringPreview,
+  spendingByCategory,
+  trendInsights
+} from "../shared/finance";
+import { Panel, MetricCard, StatusPill } from "./Common";
+
+const chartColors = ["#22d3ee", "#34d399", "#f59e0b", "#f472b6", "#60a5fa", "#a78bfa", "#fb7185"];
+const chartColor = (index: number) => chartColors[index % chartColors.length];
+
+const displayDate = (isoDate: string) =>
+  new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(`${isoDate}T00:00:00`));
+
+const recurringIsDeposit = (transactionType: string) => transactionType === "income" || transactionType === "refund";
+const signedRecurringAmount = (amount: number, isDeposit: boolean) => `${isDeposit ? "+" : "-"}${currency(Math.abs(amount))}`;
+
+export const Dashboard = ({ data, setView }: { data: AppData; setView: (view: ViewId) => void }) => {
+  const period = monthKey(new Date());
+  const summary = dashboardSummary(data, period);
+  const netWorth = netWorthTimeline(data, 8);
+  const categorySpend = spendingByCategory(data, period);
+  const budgets = budgetPerformance(data, period);
+  const budgetChartData = budgets.map((item) => ({
+    name: item.category?.name ?? "Budget",
+    budget: item.budget.amount,
+    actual: item.actual
+  }));
+  const budgetChartHeight = Math.max(280, budgetChartData.length * 56 + 80);
+  const upcoming = recurringPreview(data.recurringRules, 45).slice(0, 6);
+  const recentTransactions = [...data.transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
+  const filingReminder = nextTaxFilingDeadline();
+  const reminderTiming = filingReminder.daysUntil === 0 ? "Due today" : `${filingReminder.daysUntil} days away`;
+
+  return (
+    <div className="screen-stack">
+      <div className="metric-grid">
+        <MetricCard label="Total net worth" value={summary.netWorth} detail={`${summary.balances.filter((item) => !item.archived).length} active accounts`} tone="teal" />
+        <MetricCard label="Recurring Monthly Income" value={summary.monthlyIncome} detail="Transfers excluded" tone="green" />
+        <MetricCard label="This Month's Spending" value={summary.monthlySpending} detail={`${summary.monthlyRefunds ? currency(summary.monthlyRefunds) : "$0.00"} refunds`} tone="amber" />
+        <MetricCard label="Savings rate" value={`${summary.savingsRate.toFixed(1)}%`} detail={`${summary.unreconciledAccounts} accounts need review`} tone="magenta" />
+      </div>
+
+      <div className="dashboard-grid">
+        <Panel title="Trend Insights" className="span-full">
+          <div className="insight-grid">
+            {trendInsights(data).map((insight) => (
+              <div className="insight" key={insight}>
+                {insight}
+              </div>
+            ))}
+          </div>
+        </Panel>
+
+        <Panel title="Net Worth Over Time" className="span-2">
+          <div className="chart-box">
+            <ResponsiveContainer width="100%" height={260}>
+              <LineChart data={netWorth}>
+                <CartesianGrid stroke="#24303d" />
+                <XAxis dataKey="month" stroke="#8ea3b8" />
+                <YAxis stroke="#8ea3b8" tickFormatter={(value) => `$${Math.round(Number(value) / 1000)}k`} />
+                <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                <Line type="monotone" dataKey="netWorth" stroke="#22d3ee" strokeWidth={3} dot={{ r: 3 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </Panel>
+
+        <Panel title="Spending by Category">
+          <div className="chart-box compact category-spend-layout">
+            {categorySpend.length ? (
+              <>
+                <ResponsiveContainer width="100%" height={180}>
+                  <PieChart margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
+                    <Pie data={categorySpend} dataKey="value" nameKey="name" innerRadius={44} outerRadius={74} paddingAngle={3}>
+                      {categorySpend.map((entry, index) => (
+                        <Cell key={entry.categoryId} fill={chartColor(index)} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                  </PieChart>
+                </ResponsiveContainer>
+                <ul className="category-legend" aria-label="Spending category legend">
+                  {categorySpend.map((item, index) => (
+                    <li key={item.categoryId}>
+                      <span className="legend-swatch" style={{ background: chartColor(index) }} />
+                      <span>{item.name}</span>
+                      <strong>{currency(item.value)}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <div className="empty-chart">No spending this month</div>
+            )}
+          </div>
+        </Panel>
+
+        <Panel
+          title="Account Balances"
+          className="span-2"
+          action={
+            <button className="button small" onClick={() => setView("accounts")}>
+              Manage
+            </button>
+          }
+        >
+          <div className="table-wrap dashboard-table-wrap">
+            <table className="dashboard-table account-balances-table">
+              <colgroup>
+                <col />
+                <col />
+                <col />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Account</th>
+                  <th>Balance</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.balances.map((balance) => (
+                  <tr key={balance.accountId}>
+                    <td>
+                      <strong>{balance.accountName}</strong>
+                      <span className="muted">{balance.type}</span>
+                    </td>
+                    <td className="numeric">{currency(balance.balance)}</td>
+                    <td>{balance.archived ? <StatusPill>Archived</StatusPill> : <StatusPill tone="good">Active</StatusPill>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+
+        <Panel title="Tax and Reminders">
+          <div className="calendar-reminder">
+            <div className="calendar-reminder-icon">
+              <CalendarDays size={22} />
+            </div>
+            <div>
+              <span>Next tax filing deadline</span>
+              <strong>{displayDate(filingReminder.date)}</strong>
+              <small>{filingReminder.label}</small>
+            </div>
+            <StatusPill tone="info">{reminderTiming}</StatusPill>
+          </div>
+        </Panel>
+
+        <Panel title="Budget vs. Actual" className="span-2" action={<StatusPill tone="info">{period}</StatusPill>}>
+          <div className="chart-box budget-chart-box">
+            {budgetChartData.length ? (
+              <ResponsiveContainer width="100%" height={budgetChartHeight}>
+                <BarChart data={budgetChartData} layout="vertical" margin={{ top: 8, right: 24, bottom: 8, left: 12 }}>
+                  <CartesianGrid stroke="#24303d" />
+                  <XAxis type="number" stroke="#8ea3b8" tickFormatter={(value) => `$${Math.round(Number(value))}`} />
+                  <YAxis type="category" dataKey="name" stroke="#8ea3b8" width={132} />
+                  <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                  <Legend />
+                  <Bar dataKey="budget" name="Budget" fill="#334155" radius={[0, 4, 4, 0]} />
+                  <Bar dataKey="actual" name="Actual" fill="#f59e0b" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="empty-chart">No active budgets for {period}</div>
+            )}
+          </div>
+        </Panel>
+
+        <Panel
+          title="Recurring Preview"
+          action={
+            <button className="button small" onClick={() => setView("recurring")}>
+              Open
+            </button>
+          }
+        >
+          <div className="list-stack">
+            {upcoming.map((item) => {
+              const account = data.accounts.find((candidate) => candidate.id === (item.destinationAccountId || item.accountId));
+              const isDeposit = recurringIsDeposit(item.transactionType);
+              const kind = isDeposit ? "Deposit" : "Withdrawal";
+              return (
+                <div className={`ledger-row recurring-row ${isDeposit ? "recurring-deposit" : "recurring-withdrawal"}`} key={`${item.ruleId}-${item.date}-${item.amount}-${item.destinationAccountId || item.accountId}`}>
+                  <div>
+                    <div className="ledger-title-row">
+                      <strong>{item.ruleName}</strong>
+                      <span className="recurring-kind">{kind}</span>
+                    </div>
+                    <span>{item.date} - {account?.name ?? "Unassigned"}</span>
+                  </div>
+                  <strong className="recurring-amount">{signedRecurringAmount(item.amount, isDeposit)}</strong>
+                </div>
+              );
+            })}
+          </div>
+        </Panel>
+
+        <Panel
+          title="Recent Transactions"
+          className="span-full"
+          action={
+            <button className="button small" onClick={() => setView("transactions")}>
+              Add
+            </button>
+          }
+        >
+          <div className="table-wrap dashboard-table-wrap">
+            <table className="dashboard-table recent-transactions-table">
+              <colgroup>
+                <col />
+                <col />
+                <col />
+                <col />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Transaction</th>
+                  <th>Account</th>
+                  <th>Category</th>
+                  <th>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentTransactions.map((transaction) => {
+                  const account = data.accounts.find((candidate) => candidate.id === transaction.accountId);
+                  return (
+                    <tr key={transaction.id}>
+                      <td>
+                        <strong>{transaction.notes || transaction.type.replace("_", " ")}</strong>
+                        <span className="muted">{transaction.date} - {transaction.type.replace("_", " ")}</span>
+                      </td>
+                      <td>
+                        <strong>{account?.name ?? "Unassigned"}</strong>
+                        <span className="muted">{account?.type ?? "No account"}</span>
+                      </td>
+                      <td>{data.categories.find((category) => category.id === transaction.categoryId)?.name ?? "Uncategorized"}</td>
+                      <td className="numeric">{currency(transaction.amount)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      </div>
+    </div>
+  );
+};

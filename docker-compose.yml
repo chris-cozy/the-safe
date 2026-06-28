@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${SAFE_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATA_DIR: /app/data
+      DATABASE_PATH: /app/data/the-safe.db
+      APP_MODE: local
+    volumes:
+      - safe-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  safe-data:

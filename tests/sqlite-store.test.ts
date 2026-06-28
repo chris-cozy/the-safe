@@ -1,0 +1,195 @@
+import { existsSync, mkdtempSync } from "fs";
+import { tmpdir } from "os";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+describe("SQLite local store", () => {
+  let originalDataDir: string | undefined;
+  let originalDatabasePath: string | undefined;
+  let tempDir: string;
+  let dbPath: string;
+
+  beforeEach(() => {
+    originalDataDir = process.env.DATA_DIR;
+    originalDatabasePath = process.env.DATABASE_PATH;
+    tempDir = mkdtempSync(path.join(tmpdir(), "the-safe-store-"));
+    dbPath = path.join(tempDir, "the-safe.db");
+    process.env.DATA_DIR = tempDir;
+    process.env.DATABASE_PATH = dbPath;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    if (originalDataDir === undefined) {
+      delete process.env.DATA_DIR;
+    } else {
+      process.env.DATA_DIR = originalDataDir;
+    }
+    if (originalDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = originalDatabasePath;
+    }
+    vi.resetModules();
+  });
+
+  it("creates a seeded SQLite database with normalized recurring versions", async () => {
+    const { store } = await import("../server/store");
+    const data = store.get();
+
+    expect(existsSync(dbPath)).toBe(true);
+    expect(data.accounts.length).toBe(5);
+    expect(data.transactions.length).toBeGreaterThan(0);
+    expect(data.recurringRules.length).toBeGreaterThan(0);
+    expect(data.recurringRuleVersions?.length).toBe(data.recurringRules.length);
+  });
+
+  it("soft deletes transactions from active reads while preserving them for backup reads", async () => {
+    const { store } = await import("../server/store");
+    const transactionId = store.get().transactions[0].id;
+
+    store.update((draft) => {
+      const transaction = draft.transactions.find((item) => item.id === transactionId);
+      if (!transaction) throw new Error("Expected seeded transaction.");
+      transaction.deletedAt = "2026-06-24T00:00:00.000Z";
+    });
+
+    expect(store.get().transactions.some((transaction) => transaction.id === transactionId)).toBe(false);
+    expect(store.get({ includeDeleted: true }).transactions.find((transaction) => transaction.id === transactionId)?.deletedAt).toBe(
+      "2026-06-24T00:00:00.000Z"
+    );
+  });
+
+  it("rejects invalid transfer links before SQLite writes", async () => {
+    const { store } = await import("../server/store");
+    const accountId = store.get().accounts[0].id;
+
+    expect(() =>
+      store.update((draft) => {
+        draft.transfers.push({
+          id: "bad-transfer",
+          date: "2026-06-24",
+          sourceAccountId: accountId,
+          destinationAccountId: accountId,
+          amount: 25,
+          notes: "Invalid self transfer",
+          tags: [],
+          status: "posted",
+          createdAt: "2026-06-24T00:00:00.000Z",
+          updatedAt: "2026-06-24T00:00:00.000Z"
+        });
+      })
+    ).toThrow(/source and destination must differ/);
+  });
+
+  it("persists imported transaction identities and rejects duplicate active identities", async () => {
+    const { store } = await import("../server/store");
+    const accountId = store.get().accounts[0].id;
+
+    store.update((draft) => {
+      draft.transactions.push({
+        id: "imported-transaction",
+        date: "2026-06-24",
+        type: "expense",
+        accountId,
+        amount: 12.34,
+        tags: [],
+        notes: "Imported row",
+        taxRelevant: false,
+        reviewed: false,
+        reconciled: false,
+        source: "import",
+        importSource: "notion:bills",
+        externalId: "notion-v1:bills:2026-06-24:imported-row:12.34:001",
+        createdAt: "2026-06-24T00:00:00.000Z",
+        updatedAt: "2026-06-24T00:00:00.000Z"
+      });
+    });
+
+    const imported = store.get().transactions.find((transaction) => transaction.id === "imported-transaction");
+    expect(imported?.importSource).toBe("notion:bills");
+    expect(imported?.externalId).toBe("notion-v1:bills:2026-06-24:imported-row:12.34:001");
+
+    expect(() =>
+      store.update((draft) => {
+        draft.transactions.push({
+          id: "duplicate-imported-transaction",
+          date: "2026-06-24",
+          type: "expense",
+          accountId,
+          amount: 12.34,
+          tags: [],
+          notes: "Imported row again",
+          taxRelevant: false,
+          reviewed: false,
+          reconciled: false,
+          source: "import",
+          importSource: "NOTION:BILLS",
+          externalId: "notion-v1:bills:2026-06-24:imported-row:12.34:001",
+          createdAt: "2026-06-24T00:00:00.000Z",
+          updatedAt: "2026-06-24T00:00:00.000Z"
+        });
+      })
+    ).toThrow(/Transaction import identities/);
+  });
+
+  it("persists income source and deposit group metadata", async () => {
+    const { store } = await import("../server/store");
+    const accountId = store.get().accounts[0].id;
+
+    store.update((draft) => {
+      draft.transactions.push({
+        id: "split-deposit-row",
+        date: "2026-06-24",
+        type: "income",
+        accountId,
+        amount: 400,
+        tags: [],
+        notes: "Contract payout",
+        taxRelevant: true,
+        reviewed: false,
+        reconciled: false,
+        source: "manual",
+        incomeSource: "Studio Client",
+        depositGroupId: "deposit-group-1",
+        depositGroupTotal: 1000,
+        createdAt: "2026-06-24T00:00:00.000Z",
+        updatedAt: "2026-06-24T00:00:00.000Z"
+      });
+    });
+
+    const transaction = store.get().transactions.find((item) => item.id === "split-deposit-row");
+    expect(transaction?.incomeSource).toBe("Studio Client");
+    expect(transaction?.depositGroupId).toBe("deposit-group-1");
+    expect(transaction?.depositGroupTotal).toBe(1000);
+  });
+
+  it("creates a new recurring version when a rule changes", async () => {
+    const { store } = await import("../server/store");
+    const ruleId = store.get().recurringRules[0].id;
+
+    store.update((draft) => {
+      const rule = draft.recurringRules.find((item) => item.id === ruleId);
+      if (!rule) throw new Error("Expected seeded recurring rule.");
+      rule.amount += 100;
+      rule.updatedAt = "2026-06-24T00:00:00.000Z";
+    });
+
+    const versions = store.get({ includeDeleted: true }).recurringRuleVersions?.filter((version) => version.recurringRuleId === ruleId) ?? [];
+    expect(versions).toHaveLength(2);
+    expect(versions[0].replacedAt).toBeTruthy();
+    expect(versions[1].amount).toBe(versions[0].amount + 100);
+  });
+
+  it("can clear the sample data to an empty app state", async () => {
+    const { store } = await import("../server/store");
+
+    const data = store.clear();
+
+    expect(data.accounts).toHaveLength(0);
+    expect(data.categories).toHaveLength(0);
+    expect(data.tags).toHaveLength(0);
+    expect(data.transactions).toHaveLength(0);
+    expect(data.settings.accent).toBe("teal");
+  });
+});
