@@ -423,7 +423,7 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
                 ))}
               </select>
             </Field>
-            <p className="settings-modal-note">Matching transactions, budgets, and recurring rules move to the target category. The source category is archived.</p>
+            <p className="settings-modal-note">Matching transactions, category budgets, and recurring rules move to the target category. The source category is archived.</p>
           </div>
         </Modal>
       )}

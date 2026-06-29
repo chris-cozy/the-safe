@@ -193,6 +193,64 @@ describe("SQLite local store", () => {
     ).toThrow(/Monthly review already exists for 2026-05/);
   });
 
+  it("persists account-scoped budgets and rejects duplicate active account budgets", async () => {
+    const { store } = await import("../server/store");
+    const accountId = store.get().accounts[0].id;
+
+    store.update((draft) => {
+      draft.budgets.push({
+        id: "budget-account",
+        scope: "account",
+        accountId,
+        period: "2026-06",
+        amount: 500,
+        notes: "Whole account budget",
+        active: true,
+        createdAt: "2026-06-24T00:00:00.000Z",
+        updatedAt: "2026-06-24T00:00:00.000Z"
+      });
+    });
+
+    const budget = store.get().budgets.find((item) => item.id === "budget-account");
+    expect(budget).toMatchObject({ scope: "account", accountId, amount: 500, notes: "Whole account budget" });
+    expect(budget?.categoryId).toBeUndefined();
+
+    expect(() =>
+      store.update((draft) => {
+        draft.budgets.push({
+          id: "budget-account-duplicate",
+          scope: "account",
+          accountId,
+          period: "2026-06",
+          amount: 300,
+          notes: "",
+          active: true,
+          createdAt: "2026-06-24T00:00:00.000Z",
+          updatedAt: "2026-06-24T00:00:00.000Z"
+        });
+      })
+    ).toThrow(/already has a budget for 2026-06/);
+  });
+
+  it("restores legacy category budgets without an explicit scope", async () => {
+    const { store } = await import("../server/store");
+    const backup = store.get({ includeDeleted: true }) as Partial<AppData>;
+    backup.budgets = [
+      {
+        id: "legacy-budget",
+        categoryId: backup.categories?.[0]?.id,
+        period: "2026-06",
+        amount: 125,
+        notes: "Legacy budget",
+        active: true
+      } as AppData["budgets"][number]
+    ];
+
+    const restored = store.replace(backup as AppData);
+
+    expect(restored.budgets[0]).toMatchObject({ id: "legacy-budget", scope: "category", categoryId: backup.categories?.[0]?.id });
+  });
+
   it("restores monthly reviews from backups", async () => {
     const { store } = await import("../server/store");
     const backup = store.get({ includeDeleted: true });

@@ -20,6 +20,7 @@ export type Frequency = "weekly" | "bi-weekly" | "semi-monthly" | "monthly" | "q
 export type AllocationType = "percentage" | "fixed";
 export type ReconciliationStatus = "open" | "balanced" | "needs_review";
 export type TransactionSource = "manual" | "recurring" | "import" | "restored" | "seed";
+export type BudgetScope = "category" | "account";
 
 export interface AuditFields {
   createdAt?: string;
@@ -94,7 +95,9 @@ export interface Tag extends AuditFields {
 
 export interface Budget extends AuditFields {
   id: string;
-  categoryId: string;
+  scope: BudgetScope;
+  categoryId?: string;
+  accountId?: string;
   period: string;
   amount: number;
   notes: string;
@@ -217,6 +220,7 @@ export interface DashboardSummary {
 export interface BudgetPerformance {
   budget: Budget;
   category?: Category;
+  account?: Account;
   actual: number;
   remaining: number;
   percentUsed: number;

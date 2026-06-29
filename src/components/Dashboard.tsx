@@ -31,7 +31,7 @@ export const Dashboard = ({ data, setView }: { data: AppData; setView: (view: Vi
   const categorySpend = spendingByCategory(data, period);
   const budgets = budgetPerformance(data, period);
   const budgetChartData = budgets.map((item) => ({
-    name: item.category?.name ?? "Budget",
+    name: item.budget.scope === "account" ? `Account: ${item.account?.name ?? "Unknown"}` : item.category?.name ?? "Budget",
     budget: item.budget.amount,
     actual: item.actual
   }));

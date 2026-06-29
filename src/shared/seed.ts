@@ -183,11 +183,11 @@ export const createSeedData = (): AppData => {
       }
     ],
     budgets: [
-      { id: "bdg_groceries", categoryId: "cat_groceries", period, amount: 600, notes: "Includes household staples.", active: true },
-      { id: "bdg_restaurants", categoryId: "cat_restaurants", period, amount: 250, notes: "Dining and coffee.", active: true },
-      { id: "bdg_subscriptions", categoryId: "cat_subscriptions", period, amount: 100, notes: "Recurring digital services.", active: true },
-      { id: "bdg_technology", categoryId: "cat_technology", period, amount: 150, notes: "Hardware and apps.", active: true },
-      { id: "bdg_bills", categoryId: "cat_bills", period, amount: 1800, notes: "Required monthly bills.", active: true }
+      { id: "bdg_groceries", scope: "category", categoryId: "cat_groceries", period, amount: 600, notes: "Includes household staples.", active: true },
+      { id: "bdg_restaurants", scope: "category", categoryId: "cat_restaurants", period, amount: 250, notes: "Dining and coffee.", active: true },
+      { id: "bdg_subscriptions", scope: "category", categoryId: "cat_subscriptions", period, amount: 100, notes: "Recurring digital services.", active: true },
+      { id: "bdg_technology", scope: "category", categoryId: "cat_technology", period, amount: 150, notes: "Hardware and apps.", active: true },
+      { id: "bdg_bills", scope: "category", categoryId: "cat_bills", period, amount: 1800, notes: "Required monthly bills.", active: true }
     ],
     recurringRules: [
       {

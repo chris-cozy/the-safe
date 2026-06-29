@@ -6,14 +6,18 @@ import type { AppData, Budget } from "../shared/types";
 import { budgetPerformance, currency, monthKey } from "../shared/finance";
 import { EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
 
-type BudgetDraft = Pick<Budget, "id" | "categoryId" | "period" | "amount" | "notes" | "active">;
+type BudgetDraft = Pick<Budget, "id" | "scope" | "categoryId" | "accountId" | "period" | "amount" | "notes" | "active">;
 
 const defaultBudgetCategoryId = (data: AppData) =>
   data.categories.find((category) => !category.archived && category.type === "expense")?.id ?? "";
 
-const blankBudget = (period: string, categoryId = ""): BudgetDraft => ({
+const defaultBudgetAccountId = (data: AppData) => data.accounts.find((account) => !account.archived)?.id ?? "";
+
+const blankBudget = (period: string, categoryId = "", accountId = ""): BudgetDraft => ({
   id: "",
+  scope: "category",
   categoryId,
+  accountId,
   period,
   amount: 0,
   notes: "",
@@ -22,7 +26,7 @@ const blankBudget = (period: string, categoryId = ""): BudgetDraft => ({
 
 export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinanceData }) => {
   const [period, setPeriod] = useState(monthKey(new Date()));
-  const [draft, setDraft] = useState<BudgetDraft>(blankBudget(period, defaultBudgetCategoryId(data)));
+  const [draft, setDraft] = useState<BudgetDraft>(blankBudget(period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const performance = useMemo(() => budgetPerformance(data, period), [data, period]);
   const editing = Boolean(draft.id);
@@ -30,32 +34,40 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
     () => data.categories.filter((category) => !category.archived && (category.type === "expense" || category.type === "general" || category.type === "tax")),
     [data.categories]
   );
+  const accountOptions = useMemo(() => data.accounts.filter((account) => !account.archived), [data.accounts]);
   const performanceRows = useMemo(
     () =>
       performance.map((item) => ({
         ...item,
-        name: item.category?.name ?? "Budget",
+        name: item.budget.scope === "account" ? item.account?.name ?? "Unknown account" : item.category?.name ?? "Unknown category",
+        scopeLabel: item.budget.scope === "account" ? "Account" : "Category",
         budgetAmount: item.budget.amount,
         actualAmount: item.actual
       })),
     [performance]
   );
   const performanceChartHeight = Math.max(300, performanceRows.length * 44 + 92);
+  const targetSelected = draft.scope === "account" ? Boolean(draft.accountId) : Boolean(draft.categoryId);
 
   const saveBudget = async () => {
-    const body = JSON.stringify({ ...draft, amount: Number(draft.amount) });
+    const body = JSON.stringify({
+      ...draft,
+      categoryId: draft.scope === "category" ? draft.categoryId : undefined,
+      accountId: draft.scope === "account" ? draft.accountId : undefined,
+      amount: Number(draft.amount)
+    });
     if (editing) {
       await mutate(`/api/budgets/${draft.id}`, { method: "PUT", body });
     } else {
       await mutate("/api/budgets", { method: "POST", body });
     }
     setPeriod(draft.period);
-    setDraft(blankBudget(draft.period, defaultBudgetCategoryId(data)));
+    setDraft(blankBudget(draft.period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
     setBudgetModalOpen(false);
   };
 
   const openAddBudget = () => {
-    setDraft(blankBudget(period, defaultBudgetCategoryId(data)));
+    setDraft(blankBudget(period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
     setBudgetModalOpen(true);
   };
 
@@ -63,7 +75,9 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
     setPeriod(budget.period);
     setDraft({
       id: budget.id,
+      scope: budget.scope,
       categoryId: budget.categoryId,
+      accountId: budget.accountId,
       period: budget.period,
       amount: budget.amount,
       notes: budget.notes,
@@ -74,7 +88,7 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
 
   const closeBudgetModal = () => {
     setBudgetModalOpen(false);
-    setDraft(blankBudget(period, defaultBudgetCategoryId(data)));
+    setDraft(blankBudget(period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
   };
 
   return (
@@ -107,7 +121,7 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
             </colgroup>
             <thead>
               <tr>
-                <th>Category</th>
+                <th>Budget For</th>
                 <th className="numeric">Budget</th>
                 <th className="numeric">Actual</th>
                 <th className="numeric">Remaining</th>
@@ -120,7 +134,8 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
               {performanceRows.map((item) => (
                 <tr key={item.budget.id}>
                   <td>
-                    <strong>{item.category?.name ?? "Unknown"}</strong>
+                    <strong>{item.name}</strong>
+                    <span className="muted">{item.scopeLabel}</span>
                     <span className="muted">{item.budget.notes || "No notes"}</span>
                   </td>
                   <td className="numeric">{currency(item.budget.amount)}</td>
@@ -142,7 +157,7 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
               {!performanceRows.length && (
                 <tr>
                   <td colSpan={7}>
-                    <EmptyState title="No budgets for this period" detail="Add a budget to start tracking category performance." />
+                    <EmptyState title="No budgets for this period" detail="Add a category or account budget to start tracking performance." />
                   </td>
                 </tr>
               )}
@@ -189,7 +204,7 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
               <button className="button ghost" onClick={closeBudgetModal}>
                 Cancel
               </button>
-              <button className="button primary" onClick={saveBudget} disabled={!draft.categoryId || !draft.amount}>
+              <button className="button primary" onClick={saveBudget} disabled={!targetSelected || !draft.amount}>
                 <Save size={16} />
                 {editing ? "Save Budget" : "Create Budget"}
               </button>
@@ -200,15 +215,44 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
             <Field label="Period">
               <input type="month" value={draft.period} onChange={(event) => setDraft((current) => ({ ...current, period: event.target.value }))} />
             </Field>
-            <Field label="Category">
-              <select value={draft.categoryId} onChange={(event) => setDraft({ ...draft, categoryId: event.target.value })}>
-                {categoryOptions.map((category) => (
-                  <option value={category.id} key={category.id}>
-                    {category.name}
-                  </option>
-                ))}
+            <Field label="Budget Type">
+              <select
+                value={draft.scope}
+                onChange={(event) => {
+                  const scope = event.target.value as Budget["scope"];
+                  setDraft({
+                    ...draft,
+                    scope,
+                    categoryId: scope === "category" ? draft.categoryId || defaultBudgetCategoryId(data) : undefined,
+                    accountId: scope === "account" ? draft.accountId || defaultBudgetAccountId(data) : undefined
+                  });
+                }}
+              >
+                <option value="category">Category</option>
+                <option value="account">Account</option>
               </select>
             </Field>
+            {draft.scope === "category" ? (
+              <Field label="Category">
+                <select value={draft.categoryId ?? ""} onChange={(event) => setDraft({ ...draft, categoryId: event.target.value })}>
+                  {categoryOptions.map((category) => (
+                    <option value={category.id} key={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : (
+              <Field label="Account">
+                <select value={draft.accountId ?? ""} onChange={(event) => setDraft({ ...draft, accountId: event.target.value })}>
+                  {accountOptions.map((account) => (
+                    <option value={account.id} key={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <Field label="Budget Amount">
               <input type="number" min="0" step="0.01" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: Number(event.target.value) })} />
             </Field>

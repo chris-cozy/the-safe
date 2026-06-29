@@ -42,6 +42,22 @@ const requireNumber = (value: unknown, fallback = 0) => {
 
 const safeTags = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
 
+const budgetScopeFromBody = (body: Record<string, unknown>, fallback?: Budget) =>
+  body.scope === "account" || (!body.scope && body.accountId && !body.categoryId)
+    ? "account"
+    : body.scope === "category"
+      ? "category"
+      : fallback?.scope || "category";
+
+const scopedBudgetFieldsFromBody = (body: Record<string, unknown>, fallback?: Budget) => {
+  const scope = budgetScopeFromBody(body, fallback);
+  return {
+    scope,
+    categoryId: scope === "category" ? String(body.categoryId ?? fallback?.categoryId ?? "") : undefined,
+    accountId: scope === "account" ? String(body.accountId ?? fallback?.accountId ?? "") : undefined
+  };
+};
+
 const findDepositTransactions = (transactions: Transaction[], depositId: string) => {
   const group = transactions.filter((transaction) => !transaction.deletedAt && transaction.type === "income" && transaction.depositGroupId === depositId);
   if (group.length) return group;
@@ -201,9 +217,11 @@ app.post("/api/categories/:id/merge", (req, res) => {
     });
 
     draft.budgets.forEach((budget) => {
-      if (budget.categoryId !== sourceId || budget.deletedAt) return;
+      if (budget.scope !== "category" || budget.categoryId !== sourceId || budget.deletedAt) return;
 
-      const duplicate = draft.budgets.find((item) => item.id !== budget.id && !item.deletedAt && item.categoryId === targetId && item.period === budget.period);
+      const duplicate = draft.budgets.find(
+        (item) => item.id !== budget.id && !item.deletedAt && item.scope === "category" && item.categoryId === targetId && item.period === budget.period
+      );
       if (duplicate) {
         duplicate.amount = Number((duplicate.amount + budget.amount).toFixed(2));
         duplicate.active = duplicate.active || budget.active;
@@ -500,9 +518,10 @@ app.delete("/api/transfers/:id", (req, res) => {
 
 app.post("/api/budgets", (req, res) => {
   const timestamp = now();
+  const scopedFields = scopedBudgetFieldsFromBody(req.body);
   const budget: Budget = {
     id: id(),
-    categoryId: String(req.body.categoryId || ""),
+    ...scopedFields,
     period: String(req.body.period || new Date().toISOString().slice(0, 7)),
     amount: requireNumber(req.body.amount),
     notes: String(req.body.notes || ""),
@@ -511,7 +530,13 @@ app.post("/api/budgets", (req, res) => {
     updatedAt: timestamp
   };
   const data = store.update((draft) => {
-    const existing = draft.budgets.find((item) => item.categoryId === budget.categoryId && item.period === budget.period && !item.deletedAt);
+    const existing = draft.budgets.find(
+      (item) =>
+        item.scope === budget.scope &&
+        item.period === budget.period &&
+        !item.deletedAt &&
+        (budget.scope === "account" ? item.accountId === budget.accountId : item.categoryId === budget.categoryId)
+    );
     if (existing) {
       Object.assign(existing, { ...budget, id: existing.id, createdAt: existing.createdAt, updatedAt: timestamp });
     } else {
@@ -525,7 +550,15 @@ app.put("/api/budgets/:id", (req, res) => {
   const data = store.update((draft) => {
     const index = findIndex(draft.budgets, req.params.id);
     if (index === -1) throw new Error("Budget not found.");
-    draft.budgets[index] = { ...draft.budgets[index], ...req.body, amount: requireNumber(req.body.amount, draft.budgets[index].amount) };
+    const existing = draft.budgets[index];
+    const scopedFields = scopedBudgetFieldsFromBody(req.body, existing);
+    draft.budgets[index] = {
+      ...existing,
+      ...req.body,
+      ...scopedFields,
+      amount: requireNumber(req.body.amount, existing.amount),
+      updatedAt: now()
+    };
   });
   res.json(data);
 });

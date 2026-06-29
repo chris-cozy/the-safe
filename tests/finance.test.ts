@@ -120,7 +120,7 @@ const baseData = (): AppData => ({
       updatedAt: "2026-06-10T00:00:00.000Z"
     }
   ],
-  budgets: [{ id: "budget-food", categoryId: "food", period: "2026-06", amount: 250, notes: "", active: true }],
+  budgets: [{ id: "budget-food", scope: "category", categoryId: "food", period: "2026-06", amount: 250, notes: "", active: true }],
   recurringRules: [],
   reconciliationRecords: [],
   monthlyReviews: [],
@@ -159,6 +159,18 @@ describe("financial calculations", () => {
     expect(foodBudget.actual).toBe(200);
     expect(foodBudget.remaining).toBe(50);
     expect(foodBudget.overBudget).toBe(false);
+  });
+
+  it("tracks account-scoped budgets across all expense categories in the account", () => {
+    const data = baseData();
+    data.budgets.push({ id: "budget-checking", scope: "account", accountId: "a", period: "2026-06", amount: 300, notes: "", active: true });
+
+    const checkingBudget = budgetPerformance(data, "2026-06").find((item) => item.budget.id === "budget-checking");
+
+    expect(checkingBudget?.account?.name).toBe("Checking");
+    expect(checkingBudget?.actual).toBe(200);
+    expect(checkingBudget?.remaining).toBe(100);
+    expect(checkingBudget?.overBudget).toBe(false);
   });
 
   it("compares selected category spending across stable zero-filled months", () => {

@@ -100,12 +100,17 @@ export const budgetPerformance = (data: AppData, period: string): BudgetPerforma
   data.budgets
     .filter((budget) => budget.period === period && budget.active)
     .map((budget) => {
-      const actual = monthlySpending(data.transactions.filter((transaction) => transaction.categoryId === budget.categoryId), period);
+      const scope = budget.scope ?? (budget.accountId ? "account" : "category");
+      const actual =
+        scope === "account"
+          ? monthlySpending(data.transactions.filter((transaction) => transaction.accountId === budget.accountId), period)
+          : monthlySpending(data.transactions.filter((transaction) => transaction.categoryId === budget.categoryId), period);
       const remaining = money(cents(budget.amount) - cents(actual));
       const percentUsed = budget.amount > 0 ? Number(((actual / budget.amount) * 100).toFixed(1)) : 0;
       return {
         budget,
         category: data.categories.find((category) => category.id === budget.categoryId),
+        account: data.accounts.find((account) => account.id === budget.accountId),
         actual,
         remaining,
         percentUsed,
