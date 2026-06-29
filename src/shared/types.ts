@@ -165,6 +165,13 @@ export interface ReconciliationRecord extends AuditFields {
   updatedAt: string;
 }
 
+export interface MonthlyReview extends AuditFields {
+  id: string;
+  month: string;
+  notes: string;
+  updatedAt: string;
+}
+
 export interface AppSettings {
   accent: "teal" | "amber" | "magenta" | "blue" | "green";
   localDataNoticeDismissed: boolean;
@@ -184,6 +191,7 @@ export interface AppData {
   recurringRules: RecurringRule[];
   recurringRuleVersions?: RecurringRuleVersion[];
   reconciliationRecords: ReconciliationRecord[];
+  monthlyReviews: MonthlyReview[];
   settings: AppSettings;
   updatedAt: string;
 }

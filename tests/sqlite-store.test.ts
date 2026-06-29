@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppData } from "../src/shared/types";
 
 describe("SQLite local store", () => {
   let originalDataDir: string | undefined;
@@ -164,6 +165,63 @@ describe("SQLite local store", () => {
     expect(transaction?.depositGroupTotal).toBe(1000);
   });
 
+  it("persists monthly reviews and rejects duplicate active review months", async () => {
+    const { store } = await import("../server/store");
+
+    store.update((draft) => {
+      draft.monthlyReviews.push({
+        id: "review-may",
+        month: "2026-05",
+        notes: "Higher food spend from guests.",
+        createdAt: "2026-06-24T00:00:00.000Z",
+        updatedAt: "2026-06-24T00:00:00.000Z"
+      });
+    });
+
+    expect(store.get().monthlyReviews.find((review) => review.id === "review-may")?.notes).toBe("Higher food spend from guests.");
+
+    expect(() =>
+      store.update((draft) => {
+        draft.monthlyReviews.push({
+          id: "review-may-duplicate",
+          month: "2026-05",
+          notes: "Duplicate active note.",
+          createdAt: "2026-06-25T00:00:00.000Z",
+          updatedAt: "2026-06-25T00:00:00.000Z"
+        });
+      })
+    ).toThrow(/Monthly review already exists for 2026-05/);
+  });
+
+  it("restores monthly reviews from backups", async () => {
+    const { store } = await import("../server/store");
+    const backup = store.get({ includeDeleted: true });
+    backup.monthlyReviews = [
+      {
+        id: "review-april",
+        month: "2026-04",
+        notes: "Tax and travel month.",
+        createdAt: "2026-06-24T00:00:00.000Z",
+        updatedAt: "2026-06-24T00:00:00.000Z"
+      }
+    ];
+
+    const restored = store.replace(backup);
+
+    expect(restored.monthlyReviews).toHaveLength(1);
+    expect(restored.monthlyReviews[0]).toMatchObject({ month: "2026-04", notes: "Tax and travel month." });
+  });
+
+  it("loads older backups without monthly reviews as an empty review list", async () => {
+    const { store } = await import("../server/store");
+    const legacyBackup = store.get({ includeDeleted: true }) as Partial<AppData>;
+    delete legacyBackup.monthlyReviews;
+
+    const restored = store.replace(legacyBackup as AppData);
+
+    expect(restored.monthlyReviews).toEqual([]);
+  });
+
   it("creates a new recurring version when a rule changes", async () => {
     const { store } = await import("../server/store");
     const ruleId = store.get().recurringRules[0].id;
@@ -190,6 +248,7 @@ describe("SQLite local store", () => {
     expect(data.categories).toHaveLength(0);
     expect(data.tags).toHaveLength(0);
     expect(data.transactions).toHaveLength(0);
+    expect(data.monthlyReviews).toHaveLength(0);
     expect(data.settings.accent).toBe("teal");
   });
 });

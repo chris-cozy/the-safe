@@ -136,7 +136,7 @@ export const App = () => {
         {activeView === "deposits" && <DepositsScreen data={data} mutate={mutate} />}
         {activeView === "budgets" && <BudgetsScreen data={data} mutate={mutate} />}
         {activeView === "recurring" && <RecurringScreen data={data} mutate={mutate} />}
-        {activeView === "trends" && <TrendsScreen data={data} />}
+        {activeView === "trends" && <TrendsScreen data={data} mutate={mutate} />}
         {activeView === "tax" && <TaxScreen data={data} mutate={mutate} />}
         {activeView === "import-export" && <ImportExportScreen data={data} mutate={mutate} refresh={refresh} />}
         {activeView === "backup-restore" && <BackupRestoreScreen mutate={mutate} refresh={refresh} />}

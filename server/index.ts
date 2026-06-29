@@ -10,6 +10,7 @@ import type {
   AppData,
   Budget,
   Category,
+  MonthlyReview,
   ReconciliationRecord,
   RecurringRule,
   Tag,
@@ -665,6 +666,40 @@ app.delete("/api/reconciliations/:id", (req, res) => {
     record.updatedAt = timestamp;
   });
   res.json(data);
+});
+
+app.post("/api/monthly-reviews", (req, res) => {
+  const timestamp = now();
+  const month = String(req.body.month || timestamp.slice(0, 7));
+  const notes = String(req.body.notes ?? "");
+  const data = store.update((draft) => {
+    const reviews = draft.monthlyReviews ?? (draft.monthlyReviews = []);
+    const existing = reviews.find((item) => item.month === month && !item.deletedAt);
+    if (!notes.trim()) {
+      if (existing) {
+        existing.notes = "";
+        existing.deletedAt = timestamp;
+        existing.updatedAt = timestamp;
+      }
+      return;
+    }
+
+    if (existing) {
+      existing.notes = notes;
+      existing.updatedAt = timestamp;
+      return;
+    }
+
+    const review: MonthlyReview = {
+      id: id(),
+      month,
+      notes,
+      createdAt: timestamp,
+      updatedAt: timestamp
+    };
+    reviews.push(review);
+  });
+  res.status(201).json(data);
 });
 
 app.put("/api/settings", (req, res) => {

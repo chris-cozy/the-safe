@@ -8,6 +8,9 @@ import {
   calculateSavingsRate,
   calculateSplitAllocations,
   dashboardSummary,
+  dataHistoryMonths,
+  monthlyAccountComparison,
+  monthlyCategoryComparison,
   monthlyIncome,
   monthlySpending,
   nextTaxFilingDeadline
@@ -120,6 +123,7 @@ const baseData = (): AppData => ({
   budgets: [{ id: "budget-food", categoryId: "food", period: "2026-06", amount: 250, notes: "", active: true }],
   recurringRules: [],
   reconciliationRecords: [],
+  monthlyReviews: [],
   settings: {
     accent: "teal",
     localDataNoticeDismissed: false,
@@ -155,6 +159,141 @@ describe("financial calculations", () => {
     expect(foodBudget.actual).toBe(200);
     expect(foodBudget.remaining).toBe(50);
     expect(foodBudget.overBudget).toBe(false);
+  });
+
+  it("compares selected category spending across stable zero-filled months", () => {
+    const data = baseData();
+    data.transactions.push(
+      {
+        id: "may-food",
+        date: "2026-05-04",
+        type: "expense",
+        accountId: "a",
+        amount: 40,
+        categoryId: "food",
+        tags: [],
+        notes: "May groceries",
+        taxRelevant: false,
+        reviewed: true,
+        reconciled: false,
+        createdAt: "2026-05-04T00:00:00.000Z",
+        updatedAt: "2026-05-04T00:00:00.000Z"
+      },
+      {
+        id: "april-tax",
+        date: "2026-04-15",
+        type: "expense",
+        accountId: "a",
+        amount: 70,
+        categoryId: "tax",
+        tags: [],
+        notes: "Tax prep",
+        taxRelevant: true,
+        reviewed: true,
+        reconciled: false,
+        createdAt: "2026-04-15T00:00:00.000Z",
+        updatedAt: "2026-04-15T00:00:00.000Z"
+      },
+      {
+        id: "may-refund",
+        date: "2026-05-05",
+        type: "refund",
+        accountId: "a",
+        amount: 10,
+        categoryId: "food",
+        tags: [],
+        notes: "May refund",
+        taxRelevant: false,
+        reviewed: true,
+        reconciled: false,
+        createdAt: "2026-05-05T00:00:00.000Z",
+        updatedAt: "2026-05-05T00:00:00.000Z"
+      },
+      {
+        id: "may-income-tax-category",
+        date: "2026-05-06",
+        type: "income",
+        accountId: "a",
+        amount: 100,
+        categoryId: "tax",
+        tags: [],
+        notes: "Tax category income",
+        taxRelevant: true,
+        reviewed: true,
+        reconciled: false,
+        createdAt: "2026-05-06T00:00:00.000Z",
+        updatedAt: "2026-05-06T00:00:00.000Z"
+      }
+    );
+
+    const rows = monthlyCategoryComparison(data, ["food", "tax"], 3, new Date("2026-06-15T00:00:00"));
+
+    expect(rows.map((row) => row.month)).toEqual(["2026-04", "2026-05", "2026-06"]);
+    expect(rows.map((row) => row.compactLabel)).toEqual(["Apr 2026", "May 2026", "Jun 2026"]);
+    expect(rows[0].categoryTotals).toEqual({ food: 0, tax: 70 });
+    expect(rows[1].categoryTotals).toEqual({ food: 40, tax: 0 });
+    expect(rows[2].categoryTotals).toEqual({ food: 200, tax: 0 });
+    expect(rows.map((row) => row.total)).toEqual([70, 40, 200]);
+  });
+
+  it("compares selected account spending and counts all available history months", () => {
+    const data = baseData();
+    data.transactions.push(
+      {
+        id: "april-checking",
+        date: "2026-04-10",
+        type: "expense",
+        accountId: "a",
+        amount: 60,
+        categoryId: "food",
+        tags: [],
+        notes: "April groceries",
+        taxRelevant: false,
+        reviewed: true,
+        reconciled: false,
+        createdAt: "2026-04-10T00:00:00.000Z",
+        updatedAt: "2026-04-10T00:00:00.000Z"
+      },
+      {
+        id: "may-savings",
+        date: "2026-05-10",
+        type: "expense",
+        accountId: "b",
+        amount: 80,
+        categoryId: "tax",
+        tags: [],
+        notes: "May tax",
+        taxRelevant: true,
+        reviewed: true,
+        reconciled: false,
+        createdAt: "2026-05-10T00:00:00.000Z",
+        updatedAt: "2026-05-10T00:00:00.000Z"
+      },
+      {
+        id: "may-transfer",
+        date: "2026-05-11",
+        type: "transfer",
+        accountId: "b",
+        amount: 500,
+        categoryId: "tax",
+        tags: [],
+        notes: "Ignored transfer",
+        taxRelevant: false,
+        reviewed: true,
+        reconciled: false,
+        createdAt: "2026-05-11T00:00:00.000Z",
+        updatedAt: "2026-05-11T00:00:00.000Z"
+      }
+    );
+
+    const rows = monthlyAccountComparison(data, ["a", "b"], 3, new Date("2026-06-15T00:00:00"));
+
+    expect(rows.map((row) => row.month)).toEqual(["2026-04", "2026-05", "2026-06"]);
+    expect(rows[0].accountTotals).toEqual({ a: 60, b: 0 });
+    expect(rows[1].accountTotals).toEqual({ a: 0, b: 80 });
+    expect(rows[2].accountTotals).toEqual({ a: 200, b: 0 });
+    expect(rows.map((row) => row.total)).toEqual([60, 80, 200]);
+    expect(dataHistoryMonths(data, new Date("2026-06-15T00:00:00"))).toBe(3);
   });
 
   it("splits recurring allocations by percentage without losing cents", () => {

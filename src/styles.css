@@ -1155,6 +1155,124 @@ tr:last-child td {
   min-height: 220px;
 }
 
+.monthly-comparison-panel {
+  min-width: 0;
+}
+
+.monthly-comparison-actions {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+
+.monthly-comparison-actions .field {
+  min-width: 180px;
+}
+
+.monthly-comparison-layout {
+  display: grid;
+  gap: 14px;
+}
+
+.monthly-category-selector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 132px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.monthly-category-toggle {
+  min-height: 34px;
+  display: inline-grid;
+  grid-template-columns: auto 12px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid #263447;
+  border-radius: 8px;
+  color: #cbd5e1;
+  background: #0a1017;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.monthly-category-toggle.active {
+  border-color: #3b82f6;
+  color: #f8fafc;
+  background: #101721;
+}
+
+.monthly-category-toggle input {
+  width: 14px;
+  height: 14px;
+  accent-color: #22d3ee;
+}
+
+.monthly-category-toggle span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monthly-comparison-chart {
+  min-height: 340px;
+}
+
+.monthly-comparison-table {
+  min-width: 1080px;
+}
+
+.monthly-account-comparison-table {
+  min-width: 860px;
+}
+
+.monthly-comparison-table th,
+.monthly-comparison-table td,
+.monthly-account-comparison-table th,
+.monthly-account-comparison-table td {
+  vertical-align: top;
+}
+
+.monthly-comparison-table th:last-child {
+  min-width: 360px;
+}
+
+.monthly-delta.up {
+  color: #fecaca;
+}
+
+.monthly-delta.down {
+  color: #bbf7d0;
+}
+
+.monthly-note-cell {
+  min-width: 360px;
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 34px;
+  align-items: start;
+  gap: 8px;
+}
+
+.monthly-note-cell textarea {
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+  border: 1px solid #263447;
+  border-radius: 8px;
+  color: #e2edf7;
+  background: #090e15;
+  padding: 8px 10px;
+  font: inherit;
+  line-height: 1.35;
+}
+
+.monthly-note-cell textarea:focus {
+  outline: 2px solid rgba(34, 211, 238, 0.25);
+  border-color: #22d3ee;
+}
+
 .trends-net-worth-panel {
   min-height: 396px;
 }
@@ -1774,6 +1892,7 @@ tr:last-child td {
 
   .accounts-primary-panel .panel-header,
   .budgets-primary-panel .panel-header,
+  .monthly-comparison-panel .panel-header,
   .deposits-primary-panel .panel-header,
   .recurring-primary-panel .panel-header,
   .settings-management-panel .panel-header,
@@ -1787,6 +1906,8 @@ tr:last-child td {
   .budgets-panel-actions,
   .budgets-panel-actions .button,
   .budgets-panel-actions .field,
+  .monthly-comparison-actions,
+  .monthly-comparison-actions .field,
   .deposits-panel-actions,
   .deposits-panel-actions .button,
   .deposits-panel-actions .field,

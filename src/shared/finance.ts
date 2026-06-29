@@ -161,6 +161,156 @@ export const monthlyCashFlow = (data: AppData, months = 12) => {
   });
 };
 
+export interface MonthlyCategoryComparisonRow {
+  month: string;
+  label: string;
+  compactLabel: string;
+  categoryTotals: Record<string, number>;
+  total: number;
+}
+
+export interface MonthlyAccountComparisonRow {
+  month: string;
+  label: string;
+  compactLabel: string;
+  accountTotals: Record<string, number>;
+  total: number;
+}
+
+const monthDateFromKey = (period: string) => new Date(`${period}-01T00:00:00`);
+
+export const friendlyMonthLabel = (period: string) =>
+  monthDateFromKey(period).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
+export const compactMonthLabel = (period: string) =>
+  monthDateFromKey(period).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+
+const monthIndex = (period: string) => {
+  const [year, month] = period.split("-").map(Number);
+  return year * 12 + month - 1;
+};
+
+const monthCountBetween = (startPeriod: string, endPeriod: string) =>
+  Math.max(1, monthIndex(endPeriod) - monthIndex(startPeriod) + 1);
+
+const periodFromValue = (value: string | undefined) => {
+  if (!value) return undefined;
+  if (/^\d{4}-\d{2}$/.test(value)) return value;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return monthKey(value);
+  return undefined;
+};
+
+export const dataHistoryMonths = (data: AppData, endDate = new Date()) => {
+  const periods = [
+    ...data.transactions.map((transaction) => periodFromValue(transaction.date)),
+    ...data.transfers.map((transfer) => periodFromValue(transfer.date)),
+    ...data.budgets.map((budget) => periodFromValue(budget.period)),
+    ...data.reconciliationRecords.map((record) => periodFromValue(record.month)),
+    ...(data.monthlyReviews ?? []).map((review) => periodFromValue(review.month)),
+    ...data.recurringRules.map((rule) => periodFromValue(rule.startDate))
+  ].filter((period): period is string => Boolean(period));
+
+  if (!periods.length) return 1;
+
+  const startPeriod = periods.sort()[0];
+  const endPeriod = monthKey(endDate);
+  return monthCountBetween(startPeriod, endPeriod);
+};
+
+export const monthlyCategoryComparison = (
+  data: AppData,
+  categoryIds: string[],
+  months = 12,
+  endDate = new Date()
+): MonthlyCategoryComparisonRow[] => {
+  const selectedCategoryIds = Array.from(new Set(categoryIds.filter(Boolean)));
+  const selectedSet = new Set(selectedCategoryIds);
+  const monthCount = Math.max(1, Math.floor(months));
+  const rows = Array.from({ length: monthCount }, (_, index) => {
+    const date = new Date(endDate.getFullYear(), endDate.getMonth() - (monthCount - 1 - index), 1);
+    const period = monthKey(date);
+    return {
+      month: period,
+      label: friendlyMonthLabel(period),
+      compactLabel: compactMonthLabel(period),
+      categoryTotals: Object.fromEntries(selectedCategoryIds.map((categoryId) => [categoryId, 0])),
+      total: 0
+    };
+  });
+
+  const rowByMonth = new Map(rows.map((row) => [row.month, row]));
+  const categoryTotalsCents = new Map<string, number>();
+  const monthTotalsCents = new Map<string, number>();
+
+  for (const transaction of data.transactions) {
+    if (transaction.type !== "expense" || !transaction.categoryId || !selectedSet.has(transaction.categoryId)) continue;
+    const period = monthKey(transaction.date);
+    if (!rowByMonth.has(period)) continue;
+    const key = `${period}:${transaction.categoryId}`;
+    const amountCents = cents(Math.abs(transaction.amount));
+    categoryTotalsCents.set(key, (categoryTotalsCents.get(key) ?? 0) + amountCents);
+    monthTotalsCents.set(period, (monthTotalsCents.get(period) ?? 0) + amountCents);
+  }
+
+  return rows.map((row) => {
+    const categoryTotals = Object.fromEntries(
+      selectedCategoryIds.map((categoryId) => [categoryId, money(categoryTotalsCents.get(`${row.month}:${categoryId}`) ?? 0)])
+    );
+    return {
+      ...row,
+      categoryTotals,
+      total: money(monthTotalsCents.get(row.month) ?? 0)
+    };
+  });
+};
+
+export const monthlyAccountComparison = (
+  data: AppData,
+  accountIds: string[],
+  months = 12,
+  endDate = new Date()
+): MonthlyAccountComparisonRow[] => {
+  const selectedAccountIds = Array.from(new Set(accountIds.filter(Boolean)));
+  const selectedSet = new Set(selectedAccountIds);
+  const monthCount = Math.max(1, Math.floor(months));
+  const rows = Array.from({ length: monthCount }, (_, index) => {
+    const date = new Date(endDate.getFullYear(), endDate.getMonth() - (monthCount - 1 - index), 1);
+    const period = monthKey(date);
+    return {
+      month: period,
+      label: friendlyMonthLabel(period),
+      compactLabel: compactMonthLabel(period),
+      accountTotals: Object.fromEntries(selectedAccountIds.map((accountId) => [accountId, 0])),
+      total: 0
+    };
+  });
+
+  const rowByMonth = new Map(rows.map((row) => [row.month, row]));
+  const accountTotalsCents = new Map<string, number>();
+  const monthTotalsCents = new Map<string, number>();
+
+  for (const transaction of data.transactions) {
+    if (transaction.type !== "expense" || !selectedSet.has(transaction.accountId)) continue;
+    const period = monthKey(transaction.date);
+    if (!rowByMonth.has(period)) continue;
+    const key = `${period}:${transaction.accountId}`;
+    const amountCents = cents(Math.abs(transaction.amount));
+    accountTotalsCents.set(key, (accountTotalsCents.get(key) ?? 0) + amountCents);
+    monthTotalsCents.set(period, (monthTotalsCents.get(period) ?? 0) + amountCents);
+  }
+
+  return rows.map((row) => {
+    const accountTotals = Object.fromEntries(
+      selectedAccountIds.map((accountId) => [accountId, money(accountTotalsCents.get(`${row.month}:${accountId}`) ?? 0)])
+    );
+    return {
+      ...row,
+      accountTotals,
+      total: money(monthTotalsCents.get(row.month) ?? 0)
+    };
+  });
+};
+
 export type AllocationCalculationInput = {
   destinationAccountId: string;
   allocationType: AllocationType;

@@ -242,6 +242,7 @@ export const createSeedData = (): AppData => {
         updatedAt: createdAt
       }
     ],
+    monthlyReviews: [],
     settings: {
       accent: "teal",
       localDataNoticeDismissed: false,
@@ -267,6 +268,7 @@ export const createEmptyData = (): AppData => {
     recurringRules: [],
     recurringRuleVersions: [],
     reconciliationRecords: [],
+    monthlyReviews: [],
     settings: {
       accent: "teal",
       localDataNoticeDismissed: false,

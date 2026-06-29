@@ -12,6 +12,7 @@ import type {
   Category,
   CategoryType,
   Frequency,
+  MonthlyReview,
   ReconciliationRecord,
   ReconciliationStatus,
   RecurringRule,
@@ -27,7 +28,7 @@ import { createEmptyData, createSeedData } from "../src/shared/seed";
 const configuredDataDir = process.env.DATA_DIR || path.resolve(process.cwd(), "data");
 const dbFile = process.env.DATABASE_PATH || process.env.SQLITE_PATH || path.join(configuredDataDir, "the-safe.db");
 const legacyJsonFile = process.env.LEGACY_JSON_FILE || path.join(configuredDataDir, "the-safe-data.json");
-const schemaVersion = 3;
+const schemaVersion = 4;
 
 const accountTypes: AccountType[] = ["Bills", "Personal Spending", "Emergency Fund", "Savings", "Investments", "Cash", "Other"];
 const transactionTypes: TransactionType[] = ["income", "expense", "transfer", "refund", "adjustment", "investment_contribution"];
@@ -224,9 +225,24 @@ export class LocalStore {
         CREATE INDEX IF NOT EXISTS idx_transactions_deposit_group ON transactions(deposit_group_id);
       `);
     };
+    const ensureMonthlyReviewTable = () => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS monthly_reviews (
+          id TEXT PRIMARY KEY,
+          month TEXT NOT NULL,
+          notes TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_monthly_reviews_month ON monthly_reviews(month);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_monthly_reviews_month_active ON monthly_reviews(month) WHERE deleted_at IS NULL;
+      `);
+    };
 
     if ((applied.version ?? 0) >= schemaVersion) {
       ensureTransactionColumns();
+      ensureMonthlyReviewTable();
       return;
     }
 
@@ -422,6 +438,15 @@ export class LocalStore {
           deleted_at TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS monthly_reviews (
+          id TEXT PRIMARY KEY,
+          month TEXT NOT NULL,
+          notes TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        );
+
         CREATE INDEX IF NOT EXISTS idx_accounts_archived ON accounts(archived);
         CREATE INDEX IF NOT EXISTS idx_categories_type ON categories(type);
         CREATE INDEX IF NOT EXISTS idx_transactions_account_date ON transactions(account_id, date);
@@ -434,9 +459,12 @@ export class LocalStore {
         CREATE INDEX IF NOT EXISTS idx_recurring_rules_active ON recurring_rules(active);
         CREATE INDEX IF NOT EXISTS idx_reconciliation_account_month ON reconciliation_records(account_id, month);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_reconciliation_account_month_active ON reconciliation_records(account_id, month) WHERE deleted_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_monthly_reviews_month ON monthly_reviews(month);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_monthly_reviews_month_active ON monthly_reviews(month) WHERE deleted_at IS NULL;
       `);
 
       ensureTransactionColumns();
+      ensureMonthlyReviewTable();
 
       this.db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(schemaVersion, now());
     });
@@ -487,6 +515,7 @@ export class LocalStore {
     const reconciliationRecords = (this.db.prepare(`SELECT * FROM reconciliation_records${whereActive} ORDER BY month DESC`).all() as Row[]).map(
       this.rowToReconciliationRecord
     );
+    const monthlyReviews = (this.db.prepare(`SELECT * FROM monthly_reviews${whereActive} ORDER BY month DESC`).all() as Row[]).map(this.rowToMonthlyReview);
     const settings = this.readSettings();
     const metadata = this.db.prepare("SELECT value FROM app_metadata WHERE key = 'updated_at'").get() as { value?: string } | undefined;
 
@@ -501,6 +530,7 @@ export class LocalStore {
       recurringRules,
       recurringRuleVersions,
       reconciliationRecords,
+      monthlyReviews,
       settings,
       updatedAt: metadata?.value ?? now()
     };
@@ -697,8 +727,17 @@ export class LocalStore {
     deletedAt: row.deleted_at ? String(row.deleted_at) : undefined
   });
 
+  private rowToMonthlyReview = (row: Row): MonthlyReview => ({
+    id: String(row.id),
+    month: String(row.month),
+    notes: String(row.notes ?? ""),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    deletedAt: row.deleted_at ? String(row.deleted_at) : undefined
+  });
+
   private replaceInternal(data: AppData) {
-    const prepared = this.ensureRecurringVersions(data);
+    const prepared = this.ensureRecurringVersions({ ...data, monthlyReviews: data.monthlyReviews ?? [] });
     this.validate(prepared);
 
     const write = this.db.transaction((nextData: AppData) => {
@@ -711,6 +750,7 @@ export class LocalStore {
 
   private clearData() {
     this.db.exec(`
+      DELETE FROM monthly_reviews;
       DELETE FROM reconciliation_records;
       DELETE FROM budgets;
       DELETE FROM transfer_tags;
@@ -986,6 +1026,21 @@ export class LocalStore {
         deletedAt: nullable(record.deletedAt)
       });
     }
+
+    const insertMonthlyReview = this.db.prepare(
+      `INSERT INTO monthly_reviews (id, month, notes, created_at, updated_at, deleted_at)
+       VALUES (@id, @month, @notes, @createdAt, @updatedAt, @deletedAt)`
+    );
+    for (const review of data.monthlyReviews ?? []) {
+      insertMonthlyReview.run({
+        id: review.id,
+        month: review.month,
+        notes: review.notes || "",
+        createdAt: normalizeTimestamp(review.createdAt, timestamp),
+        updatedAt: normalizeTimestamp(review.updatedAt, review.createdAt || timestamp),
+        deletedAt: nullable(review.deletedAt)
+      });
+    }
   }
 
   private ensureRecurringVersions(data: AppData): AppData {
@@ -1058,6 +1113,7 @@ export class LocalStore {
     assertUnique(errors, "Budgets", data.budgets.map((budget) => budget.id));
     assertUnique(errors, "Recurring rules", data.recurringRules.map((rule) => rule.id));
     assertUnique(errors, "Reconciliations", data.reconciliationRecords.map((record) => record.id));
+    assertUnique(errors, "Monthly reviews", (data.monthlyReviews ?? []).map((review) => review.id));
 
     assertEnum(errors, "Settings accent", data.settings.accent, accents);
 
@@ -1200,6 +1256,17 @@ export class LocalStore {
       if (!record.deletedAt) {
         if (reconciliationKeys.has(key)) errors.push(`Account ${record.accountId} already has a reconciliation for ${record.month}.`);
         reconciliationKeys.add(key);
+      }
+    }
+
+    const monthlyReviewKeys = new Set<string>();
+    for (const review of data.monthlyReviews ?? []) {
+      if (!review.id) errors.push("Every monthly review must have an id.");
+      assertMonth(errors, `Monthly review ${review.id} month`, review.month);
+      if (typeof review.notes !== "string") errors.push(`Monthly review ${review.id} notes must be text.`);
+      if (!review.deletedAt) {
+        if (monthlyReviewKeys.has(review.month)) errors.push(`Monthly review already exists for ${review.month}.`);
+        monthlyReviewKeys.add(review.month);
       }
     }
 
