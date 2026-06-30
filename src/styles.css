@@ -223,6 +223,7 @@ h2 {
 
 .dashboard-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
 }
 
 .span-2 {
@@ -235,7 +236,7 @@ h2 {
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -1057,11 +1058,11 @@ table {
 }
 
 .account-balances-table col:nth-child(2) {
-  width: 150px;
+  width: 124px;
 }
 
 .account-balances-table col:nth-child(3) {
-  width: 116px;
+  width: 86px;
 }
 
 .recent-transactions-table col:nth-child(2) {
@@ -1153,6 +1154,26 @@ tr:last-child td {
 
 .chart-box.compact {
   min-height: 220px;
+}
+
+.dashboard-net-worth-panel {
+  min-height: 340px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-bottom: 12px;
+}
+
+.dashboard-net-worth-panel .panel-header {
+  margin-bottom: 8px;
+}
+
+.dashboard-net-worth-chart {
+  height: 100%;
+  min-height: 280px;
+}
+
+.dashboard-top-panel {
+  min-height: 340px;
 }
 
 .monthly-comparison-panel {
@@ -1302,48 +1323,20 @@ tr:last-child td {
   width: 128px;
 }
 
-.category-spend-layout {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-}
-
-.category-legend {
-  list-style: none;
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-}
-
-.category-legend li {
-  min-height: 34px;
-  display: grid;
-  grid-template-columns: 12px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 9px;
-  border: 1px solid #1d2938;
-  border-radius: 8px;
-  background: #0a1017;
-  color: #cbd5e1;
-  font-size: 0.82rem;
-}
-
-.category-legend strong {
-  color: #f8fafc;
-  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-  font-size: 0.8rem;
-  white-space: nowrap;
-}
-
 .legend-swatch {
   width: 12px;
   height: 12px;
   border-radius: 3px;
 }
 
+.dashboard-budget-panel,
+.dashboard-recurring-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
 .budget-chart-box {
+  height: 100%;
   min-height: 280px;
 }
 
@@ -1661,19 +1654,24 @@ tr:last-child td {
   line-height: 1.45;
 }
 
-.insight-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+.account-balances-panel .dashboard-table th,
+.account-balances-panel .dashboard-table td {
+  padding: 9px 10px;
 }
 
-.insight {
-  min-height: 86px;
-  border: 1px solid #263447;
-  border-radius: 8px;
-  padding: 12px;
-  color: #cbd5e1;
-  background: #0a1017;
+.dashboard-panel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dashboard-recurring-list {
+  height: 100%;
+  max-height: none;
+  overflow: auto;
+  padding-right: 2px;
 }
 
 .toolbar-panel {
@@ -1809,13 +1807,18 @@ tr:last-child td {
   color: #fb7185;
 }
 
+@media (max-width: 1480px) {
+  .metric-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 1180px) {
   .dashboard-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .metric-grid,
-  .insight-grid {
+  .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1857,8 +1860,7 @@ tr:last-child td {
 
   .two-column,
   .dashboard-grid,
-  .metric-grid,
-  .insight-grid {
+  .metric-grid {
     grid-template-columns: 1fr;
   }
 
