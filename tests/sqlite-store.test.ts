@@ -1,3 +1,5 @@
+import Database from "better-sqlite3";
+import { assignPayee, mergePayees, resolvePayee, savePayee } from "../server/payees";
 import { existsSync, mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
@@ -291,10 +293,80 @@ describe("SQLite local store", () => {
       rule.updatedAt = "2026-06-24T00:00:00.000Z";
     });
 
-    const versions = store.get({ includeDeleted: true }).recurringRuleVersions?.filter((version) => version.recurringRuleId === ruleId) ?? [];
+    const versions =
+      store.get({ includeDeleted: true }).recurringRuleVersions?.filter((version) => version.recurringRuleId === ruleId) ?? [];
     expect(versions).toHaveLength(2);
     expect(versions[0].replacedAt).toBeTruthy();
     expect(versions[1].amount).toBe(versions[0].amount + 100);
+  });
+
+  it("upgrades an existing version 5 ledger without reclassifying entries", async () => {
+    const { store, LocalStore } = await import("../server/store");
+    const before = store.get({ includeDeleted: true });
+    const db = new Database(dbPath);
+    db.exec(`
+      DROP INDEX idx_transaction_payee;
+      ALTER TABLE transactions DROP COLUMN payee_id;
+      DROP TABLE payees;
+      UPDATE schema_migrations SET version=5 WHERE version=6;
+      UPDATE app_metadata SET value='5' WHERE key='schema_version';
+    `);
+    db.close();
+    const migrated = new LocalStore().get({ includeDeleted: true });
+    expect(migrated.version).toBe(6);
+    expect(migrated).toEqual(before);
+    expect(migrated.payees).toEqual([]);
+    expect(new LocalStore().get({ includeDeleted: true })).toEqual(migrated);
+  });
+
+  it("saves, reuses, renames and merges linked payees and restores backups", async () => {
+    const { store } = await import("../server/store");
+    const original = store.get();
+    const ids = original.transactions
+      .filter((t) => t.type === "expense")
+      .slice(0, 2)
+      .map((t) => t.id);
+    const saved = store.update((draft) => {
+      assignPayee(draft, { transactionIds: ids, payeeName: "Quick Trip" });
+      resolvePayee(draft, { payeeName: "quick  TRIP" });
+    });
+    expect(saved.payees).toHaveLength(1);
+    expect(saved.transactions.map((t) => t.notes)).toEqual(original.transactions.map((t) => t.notes));
+    const id = saved.payees[0].id;
+    store.update((draft) => savePayee(draft, "QT", id));
+    expect(store.get().payees[0].name).toBe("QT");
+    const merged = store.update((draft) => mergePayees(draft, id, savePayee(draft, "QuikTrip")));
+    expect(merged.payees).toHaveLength(1);
+    expect(merged.transactions.filter((t) => t.payeeId === merged.payees[0].id)).toHaveLength(2);
+    const backup = store.get({ includeDeleted: true });
+    expect(store.clear().payees).toEqual([]);
+    expect(store.replace(backup).payees).toEqual(merged.payees);
+    const legacy = { ...original } as Partial<AppData>;
+    delete legacy.payees;
+    expect(store.replace(legacy as AppData).payees).toEqual([]);
+  });
+
+  it("validates a bulk operation atomically and only strips prefixes on request", async () => {
+    const { store } = await import("../server/store");
+    const before = store.get();
+    const id = before.transactions.find((t) => t.type === "expense")!.id;
+    const incomeId = before.transactions.find((t) => t.type === "income")!.id;
+    expect(() => store.update((draft) => assignPayee(draft, { transactionIds: [id, incomeId], payeeName: "Walmart" }))).toThrow();
+    expect(() =>
+      store.update((draft) => assignPayee(draft, { transactionIds: [id], payeeName: "Walmart", expectedRevision: "old" }))
+    ).toThrow();
+    expect(store.get()).toEqual(before);
+    const result = store.update((draft) => {
+      draft.transactions.find((t) => t.id === id)!.notes = "Walmart Food";
+      assignPayee(draft, { transactionIds: [id], payeeName: "Walmart", removePrefix: true });
+    });
+    expect(result.transactions.find((t) => t.id === id)?.notes).toBe("Food");
+    expect(() =>
+      store.update((draft) => {
+        draft.transactions.find((t) => t.id === id)!.payeeId = "missing";
+      })
+    ).toThrow();
+    expect(store.get()).toEqual(result);
   });
 
   it("can clear the sample data to an empty app state", async () => {

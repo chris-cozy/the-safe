@@ -15,6 +15,7 @@ export const createSeedData = (): AppData => {
 
   return {
     version: 1,
+    payees: [],
     accounts: [
       { id: "acc_bills", name: "Bills", type: "Bills", startingBalance: 1200, createdAt, archived: false, notes: "Mortgage, utilities, and required monthly payments." },
       { id: "acc_personal", name: "Personal Spending", type: "Personal Spending", startingBalance: 450, createdAt, archived: false, notes: "Daily discretionary spending." },
@@ -259,6 +260,7 @@ export const createEmptyData = (): AppData => {
 
   return {
     version: 1,
+    payees: [],
     accounts: [],
     categories: [],
     tags: [],

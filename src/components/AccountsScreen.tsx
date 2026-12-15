@@ -1,9 +1,10 @@
+import { AccountIcon } from "./Visuals";
 import { useMemo, useState } from "react";
 import { Archive, CheckCircle2, Pencil, PlusCircle, Save } from "lucide-react";
 import type { MutateFinanceData } from "../api";
 import type { Account, AccountType, AppData } from "../shared/types";
 import { calculateAccountBalance, currency, monthKey } from "../shared/finance";
-import { EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
+import { AsyncButton, ConfirmButton, EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
 
 const accountTypes: AccountType[] = ["Bills", "Personal Spending", "Emergency Fund", "Savings", "Investments", "Cash", "Other"];
 
@@ -18,7 +19,12 @@ const emptyAccount = {
 
 export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinanceData }) => {
   const [draft, setDraft] = useState(emptyAccount);
-  const [reconcile, setReconcile] = useState({ accountId: data.accounts[0]?.id ?? "", month: monthKey(new Date()), actualEndingBalance: 0, notes: "" });
+  const [reconcile, setReconcile] = useState({
+    accountId: data.accounts[0]?.id ?? "",
+    month: monthKey(new Date()),
+    actualEndingBalance: 0,
+    notes: ""
+  });
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [reconciliationModalOpen, setReconciliationModalOpen] = useState(false);
 
@@ -26,7 +32,10 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
   const selectedAccount = data.accounts.find((account) => account.id === reconcile.accountId);
   const calculatedEndingBalance = selectedAccount ? calculateAccountBalance(selectedAccount, data.transactions, data.transfers) : 0;
 
-  const sortedAccounts = useMemo(() => [...data.accounts].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name)), [data.accounts]);
+  const sortedAccounts = useMemo(
+    () => [...data.accounts].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name)),
+    [data.accounts]
+  );
 
   const openNewAccountModal = () => {
     setDraft({ ...emptyAccount });
@@ -73,11 +82,6 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
     closeAccountModal();
   };
 
-  const archiveAccount = async (account: Account) => {
-    if (!window.confirm(`Archive ${account.name}? Existing transactions stay intact.`)) return;
-    await mutate(`/api/accounts/${account.id}`, { method: "DELETE" });
-  };
-
   const saveReconciliation = async () => {
     await mutate("/api/reconciliations", {
       method: "POST",
@@ -101,11 +105,11 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
           <div className="button-row accounts-actions">
             <button className="button primary" onClick={openNewAccountModal}>
               <PlusCircle size={16} />
-              Add New Account
+              Add account
             </button>
-            <button className="button primary" onClick={openReconciliationModal} disabled={!data.accounts.length}>
+            <button className="button" onClick={openReconciliationModal} disabled={!data.accounts.length}>
               <CheckCircle2 size={16} />
-              Reconcile Account Balance
+              Reconcile
             </button>
           </div>
         }
@@ -129,12 +133,17 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
                   return (
                     <tr key={account.id}>
                       <td>
-                        <strong>{account.name}</strong>
-                        <span className="muted">{account.notes || "No notes"}</span>
+                        <div className="account-name">
+                          <AccountIcon type={account.type} />
+                          <div>
+                            <strong>{account.name}</strong>
+                            <span className="muted">{account.notes}</span>
+                          </div>
+                        </div>
                       </td>
                       <td>{account.type}</td>
                       <td className="numeric">{currency(account.startingBalance)}</td>
-                      <td className="numeric">{currency(balance)}</td>
+                      <td className="numeric balance">{currency(balance)}</td>
                       <td>{account.archived ? <StatusPill>Archived</StatusPill> : <StatusPill tone="good">Active</StatusPill>}</td>
                       <td className="actions-cell">
                         <button className="button small ghost" onClick={() => openEditAccountModal(account)} title="Edit account">
@@ -142,9 +151,13 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
                           Edit Account
                         </button>
                         {!account.archived && (
-                          <button className="icon-button danger" onClick={() => archiveAccount(account)} title="Archive account" aria-label={`Archive ${account.name}`}>
+                          <ConfirmButton
+                            label={"Archive " + account.name}
+                            prompt="Existing transactions will stay intact."
+                            onConfirm={() => mutate("/api/accounts/" + account.id, { method: "DELETE" })}
+                          >
                             <Archive size={15} />
-                          </button>
+                          </ConfirmButton>
                         )}
                       </td>
                     </tr>
@@ -161,7 +174,7 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
       <Panel title="Reconciliation Records">
         {data.reconciliationRecords.length ? (
           <div className="table-wrap">
-            <table>
+            <table data-responsive="true">
               <thead>
                 <tr>
                   <th>Month</th>
@@ -175,12 +188,18 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <tbody>
                 {data.reconciliationRecords.map((record) => (
                   <tr key={record.id}>
-                    <td>{record.month}</td>
-                    <td>{data.accounts.find((account) => account.id === record.accountId)?.name}</td>
-                    <td className="numeric">{currency(record.calculatedEndingBalance)}</td>
-                    <td className="numeric">{currency(record.actualEndingBalance)}</td>
-                    <td className="numeric">{currency(record.difference)}</td>
-                    <td>
+                    <td data-label="Month">{record.month}</td>
+                    <td data-label="Account">{data.accounts.find((account) => account.id === record.accountId)?.name}</td>
+                    <td data-label="Calculated" className="numeric">
+                      {currency(record.calculatedEndingBalance)}
+                    </td>
+                    <td data-label="Actual" className="numeric">
+                      {currency(record.actualEndingBalance)}
+                    </td>
+                    <td data-label="Difference" className="numeric">
+                      {currency(record.difference)}
+                    </td>
+                    <td data-label="Status">
                       <StatusPill tone={record.status === "balanced" ? "good" : "warn"}>{record.status.replace("_", " ")}</StatusPill>
                     </td>
                   </tr>
@@ -202,16 +221,20 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <button className="button ghost" onClick={closeAccountModal}>
                 Cancel
               </button>
-              <button className="button primary" onClick={saveAccount} disabled={!draft.name.trim()}>
+              <AsyncButton className="button primary" onClick={saveAccount} disabled={!draft.name.trim()}>
                 <Save size={16} />
                 {editing ? "Save Account" : "Create Account"}
-              </button>
+              </AsyncButton>
             </>
           }
         >
           <div className="form-grid">
             <Field label="Name">
-              <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Emergency Fund" />
+              <input
+                value={draft.name}
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                placeholder="Emergency Fund"
+              />
             </Field>
             <Field label="Type">
               <select value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value as AccountType })}>
@@ -221,13 +244,22 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               </select>
             </Field>
             <Field label="Starting Balance">
-              <input type="number" step="0.01" value={draft.startingBalance} onChange={(event) => setDraft({ ...draft, startingBalance: Number(event.target.value) })} />
+              <input
+                type="number"
+                step="0.01"
+                value={draft.startingBalance}
+                onChange={(event) => setDraft({ ...draft, startingBalance: Number(event.target.value) })}
+              />
             </Field>
             <Field label="Notes">
               <textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} rows={4} />
             </Field>
             <label className="check-row">
-              <input type="checkbox" checked={draft.archived} onChange={(event) => setDraft({ ...draft, archived: event.target.checked })} />
+              <input
+                type="checkbox"
+                checked={draft.archived}
+                onChange={(event) => setDraft({ ...draft, archived: event.target.checked })}
+              />
               Archived
             </label>
           </div>
@@ -243,10 +275,10 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <button className="button ghost" onClick={() => setReconciliationModalOpen(false)}>
                 Cancel
               </button>
-              <button className="button primary" onClick={saveReconciliation} disabled={!reconcile.accountId}>
+              <AsyncButton className="button primary" onClick={saveReconciliation} disabled={!reconcile.accountId}>
                 <CheckCircle2 size={16} />
                 Reconcile Account
-              </button>
+              </AsyncButton>
             </>
           }
         >
@@ -267,7 +299,12 @@ export const AccountsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <input value={currency(calculatedEndingBalance)} readOnly />
             </Field>
             <Field label="Actual Ending">
-              <input type="number" step="0.01" value={reconcile.actualEndingBalance} onChange={(event) => setReconcile({ ...reconcile, actualEndingBalance: Number(event.target.value) })} />
+              <input
+                type="number"
+                step="0.01"
+                value={reconcile.actualEndingBalance}
+                onChange={(event) => setReconcile({ ...reconcile, actualEndingBalance: Number(event.target.value) })}
+              />
             </Field>
             <Field label="Notes">
               <textarea rows={3} value={reconcile.notes} onChange={(event) => setReconcile({ ...reconcile, notes: event.target.value })} />

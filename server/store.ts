@@ -1,3 +1,4 @@
+import { nameKey, supportsPayee } from "../src/shared/payees";
 import Database from "better-sqlite3";
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import path from "path";
@@ -29,7 +30,7 @@ import { createEmptyData, createSeedData } from "../src/shared/seed";
 const configuredDataDir = process.env.DATA_DIR || path.resolve(process.cwd(), "data");
 const dbFile = process.env.DATABASE_PATH || process.env.SQLITE_PATH || path.join(configuredDataDir, "the-safe.db");
 const legacyJsonFile = process.env.LEGACY_JSON_FILE || path.join(configuredDataDir, "the-safe-data.json");
-const schemaVersion = 5;
+const schemaVersion = 6;
 
 const accountTypes: AccountType[] = ["Bills", "Personal Spending", "Emergency Fund", "Savings", "Investments", "Cash", "Other"];
 const transactionTypes: TransactionType[] = ["income", "expense", "transfer", "refund", "adjustment", "investment_contribution"];
@@ -209,10 +210,21 @@ export class LocalStore {
 
     const applied = this.db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get() as { version?: number };
     const ensureTransactionColumns = () => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS payees (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+          name_key TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
       const transactionsTable = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'transactions'").get();
       if (!transactionsTable) return;
 
       const transactionColumns = new Set((this.db.prepare("PRAGMA table_info(transactions)").all() as Row[]).map((row) => String(row.name)));
+      if (!transactionColumns.has("payee_id")) this.db.exec("ALTER TABLE transactions ADD COLUMN payee_id TEXT REFERENCES payees(id);");
+      this.db.exec("CREATE INDEX IF NOT EXISTS idx_transaction_payee ON transactions(payee_id)");
       if (!transactionColumns.has("import_source")) this.db.exec("ALTER TABLE transactions ADD COLUMN import_source TEXT;");
       if (!transactionColumns.has("external_id")) this.db.exec("ALTER TABLE transactions ADD COLUMN external_id TEXT;");
       if (!transactionColumns.has("income_source")) this.db.exec("ALTER TABLE transactions ADD COLUMN income_source TEXT;");
@@ -559,6 +571,7 @@ export class LocalStore {
       ensureMonthlyReviewTable();
       ensureScopedBudgetTable();
 
+      this.db.prepare("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('schema_version', ?)").run(String(schemaVersion));
       this.db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(schemaVersion, now());
     });
 
@@ -588,6 +601,9 @@ export class LocalStore {
     const accounts = (this.db.prepare(`SELECT * FROM accounts${whereActive} ORDER BY name`).all() as Row[]).map(this.rowToAccount);
     const categories = (this.db.prepare(`SELECT * FROM categories${whereActive} ORDER BY name`).all() as Row[]).map(this.rowToCategory);
     const tags = (this.db.prepare(`SELECT * FROM tags${whereActive} ORDER BY name`).all() as Row[]).map(this.rowToTag);
+    const payees = (this.db.prepare("SELECT * FROM payees ORDER BY name_key").all() as Row[]).map(row => ({
+      id: String(row.id), name: String(row.name), createdAt: String(row.created_at), updatedAt: String(row.updated_at)
+    }));
     const recurringTagMap = this.readTagMap("recurring_rule_tags", "recurring_rule_id");
     const transactionTagMap = this.readTagMap("transaction_tags", "transaction_id");
     const transferTagMap = this.readTagMap("transfer_tags", "transfer_id");
@@ -614,6 +630,7 @@ export class LocalStore {
 
     return {
       version: schemaVersion,
+      payees,
       accounts,
       transactions,
       transfers,
@@ -761,6 +778,7 @@ export class LocalStore {
     categoryId: row.category_id ? String(row.category_id) : undefined,
     tags,
     notes: String(row.notes ?? ""),
+    payeeId: row.payee_id ? String(row.payee_id) : undefined,
     taxRelevant: intToBool(row.tax_relevant),
     reviewed: intToBool(row.reviewed),
     reconciled: intToBool(row.reconciled),
@@ -834,6 +852,7 @@ export class LocalStore {
   private replaceInternal(data: AppData) {
     const prepared = this.ensureRecurringVersions({
       ...data,
+      payees: data.payees ?? [],
       budgets: this.normalizeBudgets(data.budgets ?? []),
       monthlyReviews: data.monthlyReviews ?? []
     });
@@ -856,6 +875,7 @@ export class LocalStore {
       DELETE FROM transfers;
       DELETE FROM transaction_tags;
       DELETE FROM transactions;
+      DELETE FROM payees;
       DELETE FROM recurring_rule_tags;
       DELETE FROM allocation_rules;
       DELETE FROM recurring_rule_versions;
@@ -1020,13 +1040,18 @@ export class LocalStore {
       });
     }
 
+    const insertPayee = this.db.prepare("INSERT INTO payees (id, name, name_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?)");
+    for (const payee of data.payees) {
+      insertPayee.run(payee.id, payee.name, nameKey(payee.name), payee.createdAt || timestamp, payee.updatedAt || timestamp);
+    }
+
     const insertTransaction = this.db.prepare(
       `INSERT INTO transactions (
-        id, date, type, account_id, amount_cents, category_id, notes, tax_relevant, reviewed, reconciled,
+        id, date, type, account_id, amount_cents, category_id, payee_id, notes, tax_relevant, reviewed, reconciled,
         recurring_rule_id, recurring_rule_version_id, recurring_generated_at, source, income_source, deposit_group_id,
         deposit_group_total_cents, import_source, external_id, import_batch_id, created_at, updated_at, deleted_at
       ) VALUES (
-        @id, @date, @type, @accountId, @amountCents, @categoryId, @notes, @taxRelevant, @reviewed, @reconciled,
+        @id, @date, @type, @accountId, @amountCents, @categoryId, @payeeId, @notes, @taxRelevant, @reviewed, @reconciled,
         @recurringRuleId, @recurringRuleVersionId, @recurringGeneratedAt, @source, @incomeSource, @depositGroupId,
         @depositGroupTotalCents, @importSource, @externalId, @importBatchId, @createdAt, @updatedAt, @deletedAt
       )`
@@ -1040,6 +1065,7 @@ export class LocalStore {
         accountId: transaction.accountId,
         amountCents: cents(transaction.amount),
         categoryId: nullable(transaction.categoryId),
+        payeeId: nullable(transaction.payeeId),
         notes: transaction.notes || "",
         taxRelevant: boolToInt(transaction.taxRelevant),
         reviewed: boolToInt(transaction.reviewed),
@@ -1212,6 +1238,12 @@ export class LocalStore {
 
   private validate(data: AppData) {
     const errors: string[] = [];
+    if (!Array.isArray(data.payees) || data.payees.some(p => typeof p?.id !== "string" || !p.id || typeof p.name !== "string" || !p.name.trim())) {
+      throw new Error("Each payee needs an id and name.");
+    }
+    const payeeIds = new Set(data.payees.map(p => p.id));
+    assertUnique(errors, "Payees", data.payees.map(p => p.id));
+    assertUnique(errors, "Payee names", data.payees.map(p => nameKey(p.name)));
     const accountIds = new Set(data.accounts.map((account) => account.id));
     const categoryIds = new Set(data.categories.map((category) => category.id));
     const tagIds = new Set(data.tags.map((tag) => tag.id));
@@ -1252,6 +1284,9 @@ export class LocalStore {
     }
 
     for (const transaction of data.transactions) {
+      if (transaction.payeeId && (!payeeIds.has(transaction.payeeId) || !supportsPayee(transaction.type))) {
+        errors.push(`Transaction ${transaction.id} has an invalid payee.`);
+      }
       assertDate(errors, `Transaction ${transaction.id} date`, transaction.date);
       assertEnum(errors, `Transaction ${transaction.id} type`, transaction.type, transactionTypes);
       if (!accountIds.has(transaction.accountId)) errors.push(`Transaction ${transaction.id} references missing account ${transaction.accountId}.`);

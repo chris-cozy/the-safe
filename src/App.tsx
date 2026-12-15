@@ -1,19 +1,24 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
-  ArrowDownUp,
-  Banknote,
+  ArrowDownToLine,
   BarChart3,
-  CalendarClock,
-  DatabaseBackup,
+  ChartPie,
+  CircleEllipsis,
+  CreditCard,
+  Database,
   FileText,
-  LayoutDashboard,
-  PiggyBank,
-  ReceiptText,
+  House,
+  Landmark,
+  Plus,
+  RefreshCw,
+  Repeat2,
   Settings,
-  Tags,
-  UploadCloud,
-  WalletCards
+  Vault,
+  type LucideIcon
 } from "lucide-react";
+import { monthKey } from "./shared/finance";
+import { Modal, MonthPicker } from "./components/Common";
+import { EntryForm } from "./components/EntryForm";
 import { useFinanceData } from "./hooks/useFinanceData";
 import { Dashboard } from "./components/Dashboard";
 import { AccountsScreen } from "./components/AccountsScreen";
@@ -40,108 +45,205 @@ export type ViewId =
   | "backup-restore"
   | "settings";
 
-const views = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "accounts", label: "Accounts", icon: WalletCards },
-  { id: "transactions", label: "Transactions", icon: ArrowDownUp },
-  { id: "deposits", label: "Deposits", icon: Banknote },
-  { id: "budgets", label: "Budgets", icon: PiggyBank },
-  { id: "recurring", label: "Recurring", icon: CalendarClock },
-  { id: "trends", label: "Trends", icon: BarChart3 },
-  { id: "tax", label: "Tax", icon: FileText },
-  { id: "import-export", label: "Import / Export", icon: UploadCloud },
-  { id: "backup-restore", label: "Backup / Restore", icon: DatabaseBackup },
-  { id: "settings", label: "Settings", icon: Settings }
-] satisfies { id: ViewId; label: string; icon: typeof LayoutDashboard }[];
+export type LedgerMode = "review" | "history" | "month";
+
+function BrandIcon() {
+  return (
+    <svg viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+      <circle cx="20" cy="20" r="17" />
+      <circle cx="20" cy="20" r="5" />
+      <path d="M20 8v7m0 10v7M8 20h7m10 0h7" />
+    </svg>
+  );
+}
+
+const sections: { name: string; views: [ViewId, string, LucideIcon][] }[] = [
+  {
+    name: "Money",
+    views: [
+      ["dashboard", "Overview", House],
+      ["accounts", "Accounts", Landmark],
+      ["transactions", "Transactions", CreditCard],
+      ["deposits", "Deposits", ArrowDownToLine]
+    ]
+  },
+  {
+    name: "Planning",
+    views: [
+      ["budgets", "Budgets", ChartPie],
+      ["recurring", "Recurring", Repeat2],
+      ["trends", "Trends", BarChart3],
+      ["tax", "Tax", FileText]
+    ]
+  },
+  {
+    name: "Utilities",
+    views: [
+      ["import-export", "Data & backups", Database],
+      ["settings", "Settings", Settings]
+    ]
+  }
+];
 
 export const App = () => {
-  const [activeView, setActiveView] = useState<ViewId>("dashboard");
+  const [view, setView] = useState<ViewId>("dashboard");
+  const [period, setPeriod] = useState(() => monthKey(new Date()));
+  const [menu, setMenu] = useState<"Plan" | "More" | null>(null);
+  const [ledgerMode, setLedgerMode] = useState<LedgerMode>("month");
+  const [add, setAdd] = useState(false);
   const { data, loading, error, refresh, mutate } = useFinanceData();
+  const navigate = (to: ViewId, mode: LedgerMode = "month") => {
+    setView(to);
+    setLedgerMode(mode);
+    setMenu(null);
+    window.scrollTo(0, 0);
+  };
+  const active = view === "backup-restore" ? "import-export" : view;
+  const title = sections.flatMap((s) => s.views).find(([id]) => id === active)?.[1];
+  const links = (index: number, subset?: ViewId[]) =>
+    sections[index].views
+      .filter(([id]) => !subset || subset.includes(id))
+      .map(([id, label, Icon]) => (
+        <button key={id} className="nav-item" aria-current={id === active ? "page" : undefined} onClick={() => navigate(id)}>
+          <Icon size={20} />
+          {label}
+        </button>
+      ));
 
-  const activeLabel = useMemo(() => views.find((view) => view.id === activeView)?.label ?? "Dashboard", [activeView]);
-
-  if (loading && !data) {
+  if (!data)
     return (
       <main className="boot-screen">
-        <div className="boot-card">
-          <DatabaseBackup size={34} />
-          <span>Mounting local vault</span>
-        </div>
-      </main>
-    );
-  }
-
-  if (error || !data) {
-    return (
-      <main className="boot-screen">
-        <div className="boot-card error">
-          <ReceiptText size={34} />
-          <span>{error || "Unable to load local finance data."}</span>
-          <button className="button primary" onClick={refresh}>
+        <Vault size={36} />
+        <h1>{error || "Opening The Safe"}</h1>
+        {error && (
+          <button className="button" onClick={refresh}>
             Retry
           </button>
-        </div>
+        )}
       </main>
     );
-  }
 
+  const props = { data, mutate };
   return (
-    <div className={`app-shell accent-${data.settings.accent}`}>
+    <div className={"app-shell accent-" + data.settings.accent}>
       <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">
-            <Tags size={22} />
-          </div>
-          <div>
-            <strong>The Safe</strong>
-            <span>Local ledger</span>
-          </div>
-        </div>
-        <nav className="nav-list" aria-label="Main navigation">
-          {views.map((view) => {
-            const Icon = view.icon;
-            return (
-              <button
-                className={`nav-item ${activeView === view.id ? "active" : ""}`}
-                key={view.id}
-                onClick={() => setActiveView(view.id)}
-                title={view.label}
-              >
-                <Icon size={18} />
-                <span>{view.label}</span>
-              </button>
-            );
-          })}
+        <button className="brand" onClick={() => navigate("dashboard")}>
+          <BrandIcon />
+          The Safe
+        </button>
+        <nav aria-label="Main navigation">
+          {sections.map((section, index) => (
+            <div key={section.name} className="nav-group">
+              {index !== 2 && <span>{section.name}</span>}
+              {links(index)}
+            </div>
+          ))}
         </nav>
-        <div className="local-chip">
-          <span className="pulse" />
-          local-only
+        <div className="local">
+          <i />
+          Local only
+          <button className="icon-button" aria-label="Refresh data" title="Refresh data" disabled={loading} onClick={refresh}>
+            <RefreshCw size={16} />
+          </button>
         </div>
       </aside>
-
-      <main className="content">
+      <main className={"content view-" + view}>
         <header className="topbar">
-          <div>
-            <span className="eyebrow">workspace</span>
-            <h1>{activeLabel}</h1>
-          </div>
-          <button className="button ghost" onClick={refresh}>
-            Refresh
-          </button>
+          <h1>
+            {view === "dashboard" && (
+              <span className="mobile-brand">
+                <BrandIcon />
+                The Safe
+              </span>
+            )}
+            <span className="page-title">{title}</span>
+          </h1>
+          {view === "dashboard" && <MonthPicker value={period} onChange={setPeriod} />}
+          {view !== "transactions" && (
+            <button className="button primary global-add" onClick={() => setAdd(true)}>
+              <Plus size={19} />
+              Add entry
+            </button>
+          )}
         </header>
-
-        {activeView === "dashboard" && <Dashboard data={data} setView={setActiveView} />}
-        {activeView === "accounts" && <AccountsScreen data={data} mutate={mutate} />}
-        {activeView === "transactions" && <TransactionsScreen data={data} mutate={mutate} />}
-        {activeView === "deposits" && <DepositsScreen data={data} mutate={mutate} />}
-        {activeView === "budgets" && <BudgetsScreen data={data} mutate={mutate} />}
-        {activeView === "recurring" && <RecurringScreen data={data} mutate={mutate} />}
-        {activeView === "trends" && <TrendsScreen data={data} mutate={mutate} />}
-        {activeView === "tax" && <TaxScreen data={data} mutate={mutate} />}
-        {activeView === "import-export" && <ImportExportScreen data={data} mutate={mutate} refresh={refresh} />}
-        {activeView === "backup-restore" && <BackupRestoreScreen mutate={mutate} refresh={refresh} />}
-        {activeView === "settings" && <SettingsScreen data={data} mutate={mutate} />}
+        {error && (
+          <div role="alert">
+            {error} <button onClick={refresh}>Retry</button>
+          </div>
+        )}
+        {view === "dashboard" && <Dashboard data={data} navigate={navigate} period={period} />}
+        {view === "accounts" && <AccountsScreen {...props} />}
+        {view === "transactions" && (
+          <TransactionsScreen {...props} initialPeriod={period} initialMode={ledgerMode} add={add} onAddChange={setAdd} />
+        )}
+        {view === "deposits" && <DepositsScreen {...props} />}
+        {view === "budgets" && <BudgetsScreen {...props} initialPeriod={period} />}
+        {view === "recurring" && <RecurringScreen {...props} />}
+        {view === "trends" && <TrendsScreen {...props} />}
+        {view === "tax" && <TaxScreen {...props} />}
+        {active === "import-export" && (
+          <>
+            <div className="tabs data-tabs">
+              <button aria-pressed={view === "import-export"} onClick={() => setView("import-export")}>
+                CSV import & export
+              </button>
+              <button aria-pressed={view === "backup-restore"} onClick={() => setView("backup-restore")}>
+                Backup & restore
+              </button>
+            </div>
+            {view === "import-export" ? (
+              <ImportExportScreen {...props} refresh={refresh} />
+            ) : (
+              <BackupRestoreScreen mutate={mutate} refresh={refresh} />
+            )}
+          </>
+        )}
+        {view === "settings" && <SettingsScreen {...props} />}
       </main>
+      <nav className="mobile-nav" aria-label="Mobile navigation">
+        <button aria-pressed={view === "dashboard"} onClick={() => navigate("dashboard")}>
+          <House />
+          Home
+        </button>
+        <button aria-pressed={view === "transactions"} onClick={() => navigate("transactions")}>
+          <CreditCard />
+          Activity
+        </button>
+        <button className="quick-add" aria-label="Add entry" onClick={() => setAdd(true)}>
+          <Plus />
+        </button>
+        <button aria-pressed={sections[1].views.some(([id]) => id === view)} onClick={() => setMenu("Plan")}>
+          <BarChart3 />
+          Plan
+        </button>
+        <button aria-pressed={["accounts", "deposits", "settings", "import-export"].includes(active)} onClick={() => setMenu("More")}>
+          <CircleEllipsis />
+          More
+        </button>
+      </nav>
+      {menu && (
+        <Modal title={menu} onClose={() => setMenu(null)}>
+          {menu === "Plan" ? (
+            links(1)
+          ) : (
+            <>
+              {links(0, ["accounts", "deposits"])}
+              {links(2)}
+              <button
+                className="nav-item"
+                onClick={() => {
+                  setMenu(null);
+                  void refresh();
+                }}
+              >
+                <RefreshCw size={18} />
+                Refresh data
+              </button>
+            </>
+          )}
+        </Modal>
+      )}
+      {add && view !== "transactions" && <EntryForm {...props} onClose={() => setAdd(false)} />}
     </div>
   );
 };

@@ -1,8 +1,9 @@
+import { PayeeSettings } from "./Payees";
 import { useEffect, useState } from "react";
 import { Archive, GitMerge, Pencil, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import type { MutateFinanceData } from "../api";
 import type { AppData, Category, CategoryType, Tag } from "../shared/types";
-import { Field, Modal, Panel, StatusPill } from "./Common";
+import { AsyncButton, ConfirmButton, Field, Modal, Panel, StatusPill } from "./Common";
 
 const categoryTypes: CategoryType[] = ["income", "expense", "transfer", "tax", "general"];
 const blankCategoryDraft: Partial<Category> = { name: "", type: "general", color: "#22d3ee", icon: "", archived: false };
@@ -22,6 +23,7 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const dataPresent =
+    data.payees.length > 0 ||
     data.accounts.length > 0 ||
     data.categories.length > 0 ||
     data.tags.length > 0 ||
@@ -167,10 +169,13 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
         </div>
       </Panel>
 
-      <Panel title="Theme And Privacy">
+      <Panel title="Theme & privacy">
         <div className="form-grid">
           <Field label="Accent">
-            <select value={data.settings.accent} onChange={(event) => mutate("/api/settings", { method: "PUT", body: JSON.stringify({ accent: event.target.value }) })}>
+            <select
+              value={data.settings.accent}
+              onChange={(event) => mutate("/api/settings", { method: "PUT", body: JSON.stringify({ accent: event.target.value }) })}
+            >
               <option value="teal">teal</option>
               <option value="amber">amber</option>
               <option value="magenta">magenta</option>
@@ -182,24 +187,28 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
             <input
               type="checkbox"
               checked={data.settings.passwordProtectionPlaceholder}
-              onChange={(event) => mutate("/api/settings", { method: "PUT", body: JSON.stringify({ passwordProtectionPlaceholder: event.target.checked }) })}
+              onChange={(event) =>
+                mutate("/api/settings", { method: "PUT", body: JSON.stringify({ passwordProtectionPlaceholder: event.target.checked }) })
+              }
             />
-            Password placeholder
+            Password protection (placeholder)
           </label>
           <label className="check-row">
             <input
               type="checkbox"
               checked={data.settings.encryptionPlaceholder}
-              onChange={(event) => mutate("/api/settings", { method: "PUT", body: JSON.stringify({ encryptionPlaceholder: event.target.checked }) })}
+              onChange={(event) =>
+                mutate("/api/settings", { method: "PUT", body: JSON.stringify({ encryptionPlaceholder: event.target.checked }) })
+              }
             />
-            Encryption placeholder
+            Encryption (placeholder)
           </label>
           <StatusPill tone="good">No telemetry</StatusPill>
         </div>
       </Panel>
 
       <Panel
-        title={`Category Management (${data.categories.length})`}
+        title={`Categories (${data.categories.length})`}
         className="settings-management-panel"
         action={
           <div className="button-row settings-panel-actions">
@@ -215,7 +224,7 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
         }
       >
         <div className="table-wrap">
-          <table className="settings-management-table settings-category-table">
+          <table data-responsive="true" className="settings-management-table settings-category-table">
             <colgroup>
               <col />
               <col className="settings-type-col" />
@@ -233,7 +242,7 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
             <tbody>
               {data.categories.map((category) => (
                 <tr key={category.id}>
-                  <td>
+                  <td data-label="Category">
                     <div className="settings-name-cell">
                       <span className="swatch" style={{ background: category.color }} />
                       <div>
@@ -242,16 +251,27 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
                       </div>
                     </div>
                   </td>
-                  <td>{category.type}</td>
-                  <td>{category.archived ? <StatusPill>archived</StatusPill> : <StatusPill tone="good">active</StatusPill>}</td>
+                  <td data-label="Type">{category.type}</td>
+                  <td data-label="Status">
+                    {category.archived ? <StatusPill>archived</StatusPill> : <StatusPill tone="good">active</StatusPill>}
+                  </td>
                   <td className="actions-cell settings-table-actions">
-                    <button className="icon-button" onClick={() => openEditCategory(category)} title="Edit category" aria-label={`Edit ${category.name}`}>
+                    <button
+                      className="icon-button"
+                      onClick={() => openEditCategory(category)}
+                      title="Edit category"
+                      aria-label={`Edit ${category.name}`}
+                    >
                       <Pencil size={15} />
                     </button>
                     {!category.archived && (
-                      <button className="icon-button danger" onClick={() => mutate(`/api/categories/${category.id}`, { method: "DELETE" })} title="Archive category">
+                      <ConfirmButton
+                        label="Archive category"
+                        prompt={"Archive " + category.name + "? Existing entries keep their category."}
+                        onConfirm={() => mutate("/api/categories/" + category.id, { method: "DELETE" })}
+                      >
                         <Archive size={15} />
-                      </button>
+                      </ConfirmButton>
                     )}
                   </td>
                 </tr>
@@ -262,7 +282,7 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
       </Panel>
 
       <Panel
-        title={`Tag Management (${data.tags.length})`}
+        title={`Tags (${data.tags.length})`}
         className="settings-management-panel"
         action={
           <div className="button-row settings-panel-actions">
@@ -278,7 +298,7 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
         }
       >
         <div className="table-wrap">
-          <table className="settings-management-table settings-tag-table">
+          <table data-responsive="true" className="settings-management-table settings-tag-table">
             <colgroup>
               <col />
               <col className="settings-tag-actions-col" />
@@ -292,7 +312,7 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
             <tbody>
               {data.tags.map((tag) => (
                 <tr key={tag.id}>
-                  <td>
+                  <td data-label="Tag">
                     <div className="settings-name-cell">
                       <span className="swatch" style={{ background: tag.color ?? "#94a3b8" }} />
                       <div>
@@ -306,9 +326,13 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
                       <Pencil size={15} />
                       Edit Tag
                     </button>
-                    <button className="icon-button danger" onClick={() => mutate(`/api/tags/${tag.id}`, { method: "DELETE" })} title="Delete tag">
+                    <ConfirmButton
+                      label="Delete tag"
+                      prompt={"Remove " + tag.name + " from all entries and recurring rules?"}
+                      onConfirm={() => mutate("/api/tags/" + tag.id, { method: "DELETE" })}
+                    >
                       <Trash2 size={15} />
-                    </button>
+                    </ConfirmButton>
                   </td>
                 </tr>
               ))}
@@ -317,12 +341,17 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
         </div>
       </Panel>
 
+      <PayeeSettings data={data} mutate={mutate} />
+
       <Panel title="Data Management" className="span-2">
         {dataPresent ? (
           <div className="danger-zone">
             <div>
               <strong>Delete all data</strong>
-              <span>Clear accounts, transactions, transfers, budgets, categories, tags, recurring rules, and reconciliation records. Settings return to defaults.</span>
+              <span>
+                Clear accounts, transactions, payees, transfers, budgets, categories, tags, recurring rules, and reconciliation records.
+                Settings return to defaults.
+              </span>
             </div>
             <button className="button danger" onClick={openDeleteModal}>
               <Trash2 size={16} />
@@ -335,10 +364,10 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <strong>Seed sample data</strong>
               <span>Add the starter accounts, categories, tags, budgets, transactions, and recurring rules.</span>
             </div>
-            <button className="button primary" onClick={seedSampleData}>
+            <AsyncButton className="button primary" onClick={seedSampleData}>
               <RotateCcw size={16} />
               Seed Sample Data
-            </button>
+            </AsyncButton>
           </div>
         )}
       </Panel>
@@ -352,19 +381,25 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <button className="button ghost" onClick={closeCategoryModal}>
                 Cancel
               </button>
-              <button className="button primary" onClick={saveCategory} disabled={!categoryDraft.name?.trim()}>
+              <AsyncButton className="button primary" onClick={saveCategory} disabled={!categoryDraft.name?.trim()}>
                 <Save size={16} />
                 {categoryDraft.id ? "Save Category" : "Create Category"}
-              </button>
+              </AsyncButton>
             </>
           }
         >
           <div className="form-grid settings-modal-form">
             <Field label="Name">
-              <input value={categoryDraft.name ?? ""} onChange={(event) => setCategoryDraft({ ...categoryDraft, name: event.target.value })} />
+              <input
+                value={categoryDraft.name ?? ""}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, name: event.target.value })}
+              />
             </Field>
             <Field label="Type">
-              <select value={categoryDraft.type ?? "general"} onChange={(event) => setCategoryDraft({ ...categoryDraft, type: event.target.value as CategoryType })}>
+              <select
+                value={categoryDraft.type ?? "general"}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, type: event.target.value as CategoryType })}
+              >
                 {categoryTypes.map((type) => (
                   <option value={type} key={type}>
                     {type}
@@ -373,13 +408,24 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               </select>
             </Field>
             <Field label="Color">
-              <input type="color" value={categoryDraft.color ?? "#22d3ee"} onChange={(event) => setCategoryDraft({ ...categoryDraft, color: event.target.value })} />
+              <input
+                type="color"
+                value={categoryDraft.color ?? "#22d3ee"}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, color: event.target.value })}
+              />
             </Field>
             <Field label="Icon">
-              <input value={categoryDraft.icon ?? ""} onChange={(event) => setCategoryDraft({ ...categoryDraft, icon: event.target.value })} />
+              <input
+                value={categoryDraft.icon ?? ""}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, icon: event.target.value })}
+              />
             </Field>
             <label className="check-row">
-              <input type="checkbox" checked={Boolean(categoryDraft.archived)} onChange={(event) => setCategoryDraft({ ...categoryDraft, archived: event.target.checked })} />
+              <input
+                type="checkbox"
+                checked={Boolean(categoryDraft.archived)}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, archived: event.target.checked })}
+              />
               Archived
             </label>
           </div>
@@ -395,10 +441,14 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <button className="button ghost" onClick={closeCategoryMergeModal}>
                 Cancel
               </button>
-              <button className="button primary" onClick={mergeCategories} disabled={!categoryMerge.from || !categoryMerge.to || categoryMerge.from === categoryMerge.to}>
+              <AsyncButton
+                className="button primary"
+                onClick={mergeCategories}
+                disabled={!categoryMerge.from || !categoryMerge.to || categoryMerge.from === categoryMerge.to}
+              >
                 <GitMerge size={16} />
                 Merge Categories
-              </button>
+              </AsyncButton>
             </>
           }
         >
@@ -423,7 +473,9 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
                 ))}
               </select>
             </Field>
-            <p className="settings-modal-note">Matching transactions, category budgets, and recurring rules move to the target category. The source category is archived.</p>
+            <p className="settings-modal-note">
+              Matching transactions, category budgets, and recurring rules move to the target category. The source category is archived.
+            </p>
           </div>
         </Modal>
       )}
@@ -437,10 +489,10 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <button className="button ghost" onClick={closeTagModal}>
                 Cancel
               </button>
-              <button className="button primary" onClick={saveTag} disabled={!tagDraft.name?.trim()}>
+              <AsyncButton className="button primary" onClick={saveTag} disabled={!tagDraft.name?.trim()}>
                 <Save size={16} />
                 {tagDraft.id ? "Save Tag" : "Create Tag"}
-              </button>
+              </AsyncButton>
             </>
           }
         >
@@ -449,7 +501,11 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <input value={tagDraft.name ?? ""} onChange={(event) => setTagDraft({ ...tagDraft, name: event.target.value })} />
             </Field>
             <Field label="Color">
-              <input type="color" value={tagDraft.color ?? "#94a3b8"} onChange={(event) => setTagDraft({ ...tagDraft, color: event.target.value })} />
+              <input
+                type="color"
+                value={tagDraft.color ?? "#94a3b8"}
+                onChange={(event) => setTagDraft({ ...tagDraft, color: event.target.value })}
+              />
             </Field>
           </div>
         </Modal>
@@ -464,10 +520,14 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <button className="button ghost" onClick={closeTagMergeModal}>
                 Cancel
               </button>
-              <button className="button primary" onClick={mergeTags} disabled={!tagMerge.from || !tagMerge.to || tagMerge.from === tagMerge.to}>
+              <AsyncButton
+                className="button primary"
+                onClick={mergeTags}
+                disabled={!tagMerge.from || !tagMerge.to || tagMerge.from === tagMerge.to}
+              >
                 <GitMerge size={16} />
                 Merge Tags
-              </button>
+              </AsyncButton>
             </>
           }
         >
@@ -506,18 +566,21 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <button className="button ghost" onClick={closeDeleteModal}>
                 Cancel
               </button>
-              <button className="button danger" onClick={deleteAllData} disabled={!deleteConfirmed}>
+              <AsyncButton className="button danger" onClick={deleteAllData} disabled={!deleteConfirmed}>
                 <Trash2 size={16} />
                 Delete All Data
-              </button>
+              </AsyncButton>
             </>
           }
         >
           <div className="form-grid">
-            <p className="settings-modal-note">This clears the local app data and leaves an empty data set. Use this when you want to remove the sample data and start from scratch.</p>
+            <p className="settings-modal-note">
+              This clears the local app data and leaves an empty data set. Use this when you want to remove the sample data and start from
+              scratch.
+            </p>
             <label className="check-row">
-              <input type="checkbox" checked={deleteConfirmed} onChange={(event) => setDeleteConfirmed(event.target.checked)} />
-              I understand this will delete all current app data.
+              <input type="checkbox" checked={deleteConfirmed} onChange={(event) => setDeleteConfirmed(event.target.checked)} />I understand
+              this will delete all current app data.
             </label>
           </div>
         </Modal>

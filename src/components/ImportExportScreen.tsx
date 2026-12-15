@@ -3,13 +3,15 @@ import { Download, UploadCloud } from "lucide-react";
 import type { MutateFinanceData } from "../api";
 import type { AppData, TransactionSource, TransactionType } from "../shared/types";
 import { findDuplicateTransactions, parseCsv } from "../shared/csv";
+import { supportsPayee } from "../shared/payees";
 import { currency, todayIso } from "../shared/finance";
-import { Field, Panel, StatusPill } from "./Common";
+import { AsyncButton, Field, Panel, StatusPill } from "./Common";
 
 type Mapping = {
   date: string;
   amount: string;
   notes: string;
+  payee: string;
   type: string;
   category: string;
   incomeSource: string;
@@ -18,11 +20,22 @@ type Mapping = {
 };
 
 const transactionTypes: TransactionType[] = ["income", "expense", "refund", "adjustment", "investment_contribution"];
-const emptyMapping: Mapping = { date: "", amount: "", notes: "", type: "", category: "", incomeSource: "", importSource: "", externalId: "" };
+const emptyMapping: Mapping = {
+  date: "",
+  amount: "",
+  notes: "",
+  payee: "",
+  type: "",
+  category: "",
+  incomeSource: "",
+  importSource: "",
+  externalId: ""
+};
 const mappingLabels: Record<keyof Mapping, string> = {
   date: "Date",
   amount: "Amount",
   notes: "Notes",
+  payee: "Payee",
   type: "Type",
   category: "Category",
   incomeSource: "Income Source",
@@ -43,7 +56,15 @@ const parseAmount = (value: string) => {
   return Number(parenthetical ? `-${parenthetical[1]}` : stripped || "0");
 };
 
-export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; mutate: MutateFinanceData; refresh: () => Promise<void> }) => {
+export const ImportExportScreen = ({
+  data,
+  mutate,
+  refresh
+}: {
+  data: AppData;
+  mutate: MutateFinanceData;
+  refresh: () => Promise<void>;
+}) => {
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<Mapping>(emptyMapping);
   const [accountId, setAccountId] = useState(data.accounts[0]?.id ?? "");
@@ -64,6 +85,7 @@ export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; m
     const typeIndex = indexFor(mapping.type);
     const amountIndex = indexFor(mapping.amount);
     const dateIndex = indexFor(mapping.date);
+    const payeeIndex = indexFor(mapping.payee);
     const notesIndex = indexFor(mapping.notes);
     const incomeSourceIndex = indexFor(mapping.incomeSource);
     const importSourceIndex = indexFor(mapping.importSource);
@@ -82,7 +104,10 @@ export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; m
                 ? "expense"
                 : defaultType;
         const categoryName = row[categoryIndex] || "";
-        const categoryId = data.categories.find((category) => category.name.toLowerCase() === categoryName.toLowerCase())?.id || defaultCategoryId || undefined;
+        const categoryId =
+          data.categories.find((category) => category.name.toLowerCase() === categoryName.toLowerCase())?.id ||
+          defaultCategoryId ||
+          undefined;
         const incomeSource = ((mapping.incomeSource ? row[incomeSourceIndex] : "") || defaultIncomeSource).trim();
         const importSource = ((mapping.importSource ? row[importSourceIndex] : "") || defaultImportSource).trim();
         const externalId = (mapping.externalId ? row[externalIdIndex] : "").trim();
@@ -93,7 +118,8 @@ export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; m
           amount: Math.abs(rawAmount),
           categoryId,
           tags: [],
-          notes: row[notesIndex] || categoryName || "CSV import",
+          payeeName: supportsPayee(type) && mapping.payee ? row[payeeIndex]?.trim() || undefined : undefined,
+          notes: mapping.notes ? (row[notesIndex] ?? "") : categoryName || "CSV import",
           taxRelevant: data.categories.find((category) => category.id === categoryId)?.type === "tax",
           reviewed: false,
           reconciled: false,
@@ -106,7 +132,17 @@ export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; m
       .filter((transaction) => transaction.accountId && transaction.amount > 0);
   }, [accountId, bodyRows, data.categories, defaultCategoryId, defaultImportSource, defaultIncomeSource, defaultType, headers, mapping]);
 
-  const duplicates = useMemo(() => findDuplicateTransactions(mappedTransactions, data.transactions), [mappedTransactions, data.transactions]);
+  const duplicates = useMemo(
+    () =>
+      findDuplicateTransactions(
+        mappedTransactions,
+        data.transactions.map((t) => ({
+          ...t,
+          payeeName: data.payees.find((p) => p.id === t.payeeId)?.name
+        }))
+      ),
+    [mappedTransactions, data.transactions, data.payees]
+  );
   const importableCount = mappedTransactions.filter((_, index) => !skipDuplicates || !duplicates[index]).length;
   const hasImportIds = mappedTransactions.some((transaction) => transaction.externalId || transaction.importSource);
 
@@ -134,7 +170,8 @@ export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; m
     setMapping({
       date: match(["date", "posted"]),
       amount: match(["amount", "debit", "credit"]),
-      notes: match(["description", "memo", "name", "note"]),
+      payee: match(["payee", "merchant", "vendor"]),
+      notes: match(["description", "memo", "note"]) || fileHeaders.find((header) => header.toLowerCase() === "name") || "",
       type: match(["type"]),
       category: match(["category"]),
       incomeSource: match(["income source", "employer", "client", "job", "payer"]),
@@ -220,7 +257,9 @@ export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; m
           </Field>
           {headers.length > 0 && (
             <>
-              {(["date", "amount", "notes", "type", "category", "incomeSource", "importSource", "externalId"] as (keyof Mapping)[]).map((key) => (
+              {(
+                ["date", "amount", "payee", "notes", "type", "category", "incomeSource", "importSource", "externalId"] as (keyof Mapping)[]
+              ).map((key) => (
                 <Field label={`${mappingLabels[key]} Column`} key={key}>
                   <select value={mapping[key]} onChange={(event) => setMapping({ ...mapping, [key]: event.target.value })}>
                     <option value="">None</option>
@@ -238,21 +277,26 @@ export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; m
             <input type="checkbox" checked={skipDuplicates} onChange={(event) => setSkipDuplicates(event.target.checked)} />
             Skip duplicates
           </label>
-          <button className="button primary" onClick={saveImport} disabled={!mappedTransactions.length || !mapping.date || !mapping.amount}>
+          <AsyncButton
+            className="button primary"
+            onClick={saveImport}
+            disabled={!mappedTransactions.length || !mapping.date || !mapping.amount}
+          >
             <UploadCloud size={16} />
             Import {importableCount}
-          </button>
+          </AsyncButton>
           {message && <StatusPill tone="info">{message}</StatusPill>}
         </div>
       </Panel>
 
       <Panel title="Import Preview" className="span-2">
         <div className="table-wrap">
-          <table>
+          <table data-responsive="true">
             <thead>
               <tr>
                 <th>Date</th>
                 <th>Type</th>
+                <th>Payee</th>
                 <th>Notes</th>
                 <th>Category</th>
                 <th>Income Source</th>
@@ -264,14 +308,21 @@ export const ImportExportScreen = ({ data, mutate, refresh }: { data: AppData; m
             <tbody>
               {mappedTransactions.slice(0, 25).map((transaction, index) => (
                 <tr key={`${transaction.date}-${transaction.notes}-${index}`}>
-                  <td>{transaction.date}</td>
-                  <td>{transaction.type.replace("_", " ")}</td>
-                  <td>{transaction.notes}</td>
-                  <td>{data.categories.find((category) => category.id === transaction.categoryId)?.name ?? "Uncategorized"}</td>
-                  <td>{transaction.incomeSource || ""}</td>
-                  {hasImportIds && <td>{transaction.externalId || transaction.importSource || ""}</td>}
-                  <td className="numeric">{currency(transaction.amount)}</td>
-                  <td>{duplicates[index] ? <StatusPill tone="warn">duplicate</StatusPill> : <StatusPill tone="good">new</StatusPill>}</td>
+                  <td data-label="Date">{transaction.date}</td>
+                  <td data-label="Type">{transaction.type.replace("_", " ")}</td>
+                  <td data-label="Payee">{transaction.payeeName}</td>
+                  <td data-label="Notes">{transaction.notes}</td>
+                  <td data-label="Category">
+                    {data.categories.find((category) => category.id === transaction.categoryId)?.name ?? "Uncategorized"}
+                  </td>
+                  <td data-label="Income source">{transaction.incomeSource || ""}</td>
+                  {hasImportIds && <td data-label="Import ID">{transaction.externalId || transaction.importSource || ""}</td>}
+                  <td data-label="Amount" className="numeric">
+                    {currency(transaction.amount)}
+                  </td>
+                  <td data-label="Status">
+                    {duplicates[index] ? <StatusPill tone="warn">duplicate</StatusPill> : <StatusPill tone="good">new</StatusPill>}
+                  </td>
                 </tr>
               ))}
             </tbody>

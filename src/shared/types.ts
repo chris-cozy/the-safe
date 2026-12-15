@@ -38,6 +38,11 @@ export interface Account extends AuditFields {
   notes: string;
 }
 
+export interface Payee extends AuditFields {
+  id: string;
+  name: string;
+}
+
 export interface Transaction extends AuditFields {
   id: string;
   date: string;
@@ -47,6 +52,7 @@ export interface Transaction extends AuditFields {
   categoryId?: string;
   tags: string[];
   notes: string;
+  payeeId?: string;
   taxRelevant: boolean;
   reviewed: boolean;
   reconciled: boolean;
@@ -186,6 +192,7 @@ export interface AppSettings {
 export interface AppData {
   version: number;
   accounts: Account[];
+  payees: Payee[];
   transactions: Transaction[];
   transfers: Transfer[];
   categories: Category[];

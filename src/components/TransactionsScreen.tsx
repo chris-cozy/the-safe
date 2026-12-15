@@ -1,19 +1,16 @@
-import { useMemo, useState, type ReactNode } from "react";
+import type { LedgerMode } from "../App";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ChevronLeft, ChevronRight, Copy, Filter, Pencil, PlusCircle, RotateCcw, Save, Search, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ListChecks, Plus, Search, SlidersHorizontal } from "lucide-react";
 import type { MutateFinanceData } from "../api";
-import type { AppData, Transaction, TransactionType, Transfer } from "../shared/types";
+import type { AppData, Transaction, Transfer } from "../shared/types";
 import { currency, monthKey, todayIso } from "../shared/finance";
-import { EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
-
-const transactionTypes: TransactionType[] = ["income", "expense", "refund", "adjustment", "investment_contribution"];
-
-type TransactionDraft = Omit<Transaction, "createdAt" | "updatedAt" | "recurringRuleId"> & {
-  categoryId?: string;
-  recurringRuleId?: string;
-};
-
-type TransferDraft = Omit<Transfer, "createdAt" | "updatedAt">;
+import { describeEntry, supportsPayee } from "../shared/payees";
+import { pageSizeFor, pageSizes, paginate } from "../shared/pagination";
+import { EmptyState, Field, MonthPicker, Panel, StatusPill } from "./Common";
+import { EntryForm } from "./EntryForm";
+import { EntryIcon, SignedAmount, shortDate } from "./Visuals";
+import { AssignPayee } from "./Payees";
 
 type DateScopeMode = "month" | "range" | "all";
 
@@ -24,6 +21,7 @@ type DateRange = {
 
 type TransactionFilters = {
   query: string;
+  payeeId: string;
   accountId: string;
   categoryId: string;
   tagId: string;
@@ -35,8 +33,6 @@ type TransactionFilters = {
   reconciled: string;
   recurring: string;
 };
-
-type FilterKey = "date" | "details" | "type" | "account" | "category" | "flags" | "amount";
 
 type LedgerRow =
   | { kind: "transaction"; id: string; date: string; label: string; type: string; account: string; amount: number; original: Transaction }
@@ -57,6 +53,7 @@ type SpendingChartRow = {
 
 const emptyFilters: TransactionFilters = {
   query: "",
+  payeeId: "",
   accountId: "",
   categoryId: "",
   tagId: "",
@@ -97,57 +94,57 @@ const formatDateRange = (dateRange: DateRange) => {
   return "Custom range";
 };
 
-const newTransaction = (accountId?: string, categoryId?: string, date = todayIso()): TransactionDraft => ({
-  id: "",
-  date,
-  type: "expense" as TransactionType,
-  accountId: accountId || "",
-  amount: 0,
-  categoryId: categoryId || undefined,
-  tags: [] as string[],
-  notes: "",
-  taxRelevant: false,
-  reviewed: false,
-  reconciled: false
-});
+const pageKey = "the-safe:ledger-size";
+const keyOf = (row: LedgerRow) => row.kind + ":" + row.id;
+const eligible = (row: LedgerRow) => row.kind === "transaction" && supportsPayee(row.original.type);
+const pending = (row: LedgerRow) => row.kind === "transaction" && !row.original.reviewed;
 
-const newTransfer = (sourceAccountId?: string, destinationAccountId?: string, date = todayIso()): TransferDraft => ({
-  id: "",
-  date,
-  sourceAccountId: sourceAccountId || "",
-  destinationAccountId: destinationAccountId || "",
-  amount: 0,
-  notes: "",
-  tags: [] as string[],
-  status: "posted" as Transfer["status"]
-});
-
-export const TransactionsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinanceData }) => {
-  const [period, setPeriod] = useState(currentPeriod());
-  const [dateScopeMode, setDateScopeMode] = useState<DateScopeMode>("month");
+export function TransactionsScreen({
+  data,
+  mutate,
+  initialPeriod,
+  initialMode,
+  add,
+  onAddChange
+}: {
+  data: AppData;
+  mutate: MutateFinanceData;
+  initialPeriod: string;
+  initialMode: LedgerMode;
+  add: boolean;
+  onAddChange: (show: boolean) => void;
+}) {
+  const [period, setPeriod] = useState(initialPeriod);
+  const [dateScopeMode, setDateScopeMode] = useState<DateScopeMode>(initialMode === "history" ? "all" : "month");
   const [dateRange, setDateRange] = useState<DateRange>(defaultDateRange);
-  const [mode, setMode] = useState<"transaction" | "transfer">("transaction");
-  const [txDraft, setTxDraft] = useState<TransactionDraft>(newTransaction(data.accounts[0]?.id, data.categories[0]?.id, dateForPeriod(currentPeriod())));
-  const [transferDraft, setTransferDraft] = useState<TransferDraft>(newTransfer(data.accounts[0]?.id, data.accounts[1]?.id ?? data.accounts[0]?.id, dateForPeriod(currentPeriod())));
-  const [entryModalOpen, setEntryModalOpen] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<FilterKey | null>(null);
-  const [filters, setFilters] = useState<TransactionFilters>(emptyFilters);
-
-  const editingTx = Boolean(txDraft.id);
-  const editingTransfer = Boolean(transferDraft.id);
-  const dateScopeLabel = dateScopeMode === "month" ? formatPeriod(period) : dateScopeMode === "range" ? formatDateRange(dateRange) : "All history";
+  const [filters, setFilters] = useState({ ...emptyFilters, reviewed: initialMode === "review" ? "false" : "" });
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [selected, setSelected] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [assign, setAssign] = useState(false);
+  const [size, setSize] = useState(() => pageSizeFor(Number(localStorage.getItem(pageKey))));
+  const [requested, setPage] = useState(1);
+  const [inline, setInline] = useState(() => matchMedia("(min-width:1150px)").matches);
+  useEffect(() => {
+    const media = matchMedia("(min-width:1150px)");
+    const update = () => setInline(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const resetSelection = () => {
+    setSelected("");
+    setChecked(new Set());
+  };
+  useEffect(() => {
+    setPage(1);
+    resetSelection();
+  }, [filters, period, dateRange, dateScopeMode]);
+  const review = filters.reviewed === "false";
+  const filterCount = Object.values(filters).filter(Boolean).length;
+  const dateScopeLabel =
+    dateScopeMode === "month" ? formatPeriod(period) : dateScopeMode === "range" ? formatDateRange(dateRange) : "All history";
   const selectedAccount = data.accounts.find((account) => account.id === filters.accountId);
-  const hasDateFilter = dateScopeMode !== "month" || period !== currentPeriod();
-  const hasColumnFilters =
-    hasDateFilter ||
-    Boolean(filters.query || filters.accountId || filters.categoryId || filters.tagId || filters.type || filters.min || filters.max || filters.tax || filters.reviewed || filters.reconciled || filters.recurring);
-
-  const defaultAccountId = filters.accountId || data.accounts.find((account) => !account.archived)?.id || data.accounts[0]?.id || "";
-  const defaultCategoryId =
-    filters.categoryId || data.categories.find((category) => !category.archived && category.type === "expense")?.id || data.categories.find((category) => !category.archived)?.id || data.categories[0]?.id;
-  const incomeSourceOptions = Array.from(new Set(data.transactions.map((transaction) => transaction.incomeSource?.trim()).filter(Boolean) as string[])).sort();
-
-  const defaultDestinationAccountId = (sourceAccountId: string) => data.accounts.find((account) => account.id !== sourceAccountId)?.id ?? sourceAccountId;
 
   const dateForCurrentScope = () => {
     const today = todayIso();
@@ -160,194 +157,110 @@ export const TransactionsScreen = ({ data, mutate }: { data: AppData; mutate: Mu
     return today;
   };
 
-  const resetDrafts = () => {
-    const transactionAccountId = defaultAccountId;
-    const scopedDate = dateForCurrentScope();
-    setTxDraft(newTransaction(transactionAccountId, defaultCategoryId, scopedDate));
-    setTransferDraft(newTransfer(transactionAccountId, defaultDestinationAccountId(transactionAccountId), scopedDate));
-  };
+  const filterRows = useCallback(
+    (data: AppData): LedgerRow[] => {
+      const txRows: LedgerRow[] = data.transactions.map((transaction) => ({
+        kind: "transaction",
+        id: transaction.id,
+        date: transaction.date,
+        label: describeEntry(data, transaction),
+        type: transaction.type,
+        account: data.accounts.find((account) => account.id === transaction.accountId)?.name ?? "Unknown",
+        amount: transaction.amount,
+        original: transaction
+      }));
+      const transferRows: LedgerRow[] = data.transfers.map((transfer) => ({
+        kind: "transfer",
+        id: transfer.id,
+        date: transfer.date,
+        label: transfer.notes || "Transfer",
+        type: "transfer",
+        account: `${data.accounts.find((account) => account.id === transfer.sourceAccountId)?.name ?? "Source"} -> ${
+          data.accounts.find((account) => account.id === transfer.destinationAccountId)?.name ?? "Destination"
+        }`,
+        amount: transfer.amount,
+        original: transfer
+      }));
 
-  const openAddModal = () => {
-    const transactionAccountId = defaultAccountId;
-    const scopedDate = dateForCurrentScope();
-    setMode("transaction");
-    setTxDraft(newTransaction(transactionAccountId, defaultCategoryId, scopedDate));
-    setTransferDraft(newTransfer(transactionAccountId, defaultDestinationAccountId(transactionAccountId), scopedDate));
-    setEntryModalOpen(true);
-  };
-
-  const closeEntryModal = () => {
-    setEntryModalOpen(false);
-    resetDrafts();
-  };
-
-  const shiftMonth = (offset: number) => {
-    const [year, month] = period.split("-").map(Number);
-    setPeriod(monthKey(new Date(year, month - 1 + offset, 1)));
-  };
-
-  const clearFilter = (filterKey: FilterKey) => {
-    if (filterKey === "date") {
-      setDateScopeMode("month");
-      setPeriod(currentPeriod());
-      setDateRange(defaultDateRange());
-      return;
-    }
-    if (filterKey === "details") {
-      setFilters((current) => ({ ...current, query: "", tagId: "" }));
-      return;
-    }
-    if (filterKey === "flags") {
-      setFilters((current) => ({ ...current, tax: "", reviewed: "", reconciled: "", recurring: "" }));
-      return;
-    }
-    if (filterKey === "amount") {
-      setFilters((current) => ({ ...current, min: "", max: "" }));
-      return;
-    }
-    setFilters((current) => ({ ...current, [filterKey === "type" ? "type" : filterKey === "account" ? "accountId" : "categoryId"]: "" }));
-  };
-
-  const clearAllFilters = () => {
-    setDateScopeMode("month");
-    setPeriod(currentPeriod());
-    setDateRange(defaultDateRange());
-    setFilters(emptyFilters);
-    setActiveFilter(null);
-  };
-
-  const isFilterActive = (filterKey: FilterKey) => {
-    if (filterKey === "date") return hasDateFilter;
-    if (filterKey === "details") return Boolean(filters.query || filters.tagId);
-    if (filterKey === "type") return Boolean(filters.type);
-    if (filterKey === "account") return Boolean(filters.accountId);
-    if (filterKey === "category") return Boolean(filters.categoryId);
-    if (filterKey === "flags") return Boolean(filters.tax || filters.reviewed || filters.reconciled || filters.recurring);
-    return Boolean(filters.min || filters.max);
-  };
-
-  const renderFilterHeader = (label: string, filterKey: FilterKey, content: ReactNode, align: "left" | "right" = "left") => (
-    <div className={`column-header-control ${align === "right" ? "align-right" : ""}`}>
-      <span>{label}</span>
-      <button
-        className={`column-filter-button ${isFilterActive(filterKey) ? "active" : ""}`}
-        onClick={() => setActiveFilter((current) => (current === filterKey ? null : filterKey))}
-        title={`Filter ${label}`}
-        aria-label={`Filter ${label}`}
-        type="button"
-      >
-        <Filter size={13} />
-      </button>
-      {activeFilter === filterKey && (
-        <div className="column-filter-popover">
-          {content}
-          <div className="column-filter-actions">
-            <button className="button small ghost" onClick={() => clearFilter(filterKey)} type="button">
-              Clear
-            </button>
-            <button className="button small" onClick={() => setActiveFilter(null)} type="button">
-              Done
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+      return [...txRows, ...transferRows]
+        .filter((row) => {
+          if (dateScopeMode === "all") return true;
+          if (dateScopeMode === "month") return row.date.startsWith(period);
+          const { start, end } = normalizedDateRange(dateRange);
+          return (!start || row.date >= start) && (!end || row.date <= end);
+        })
+        .filter((row) => {
+          const query = filters.query.trim().toLowerCase();
+          if (!query) return true;
+          const category =
+            row.kind === "transaction" ? (data.categories.find((item) => item.id === row.original.categoryId)?.name ?? "") : "transfer";
+          const tags = row.original.tags.map((tagId) => data.tags.find((tag) => tag.id === tagId)?.name ?? tagId).join(" ");
+          return `${row.label} ${row.original.notes} ${row.account} ${row.type} ${category} ${tags}`.toLowerCase().includes(query);
+        })
+        .filter(
+          (row) =>
+            !filters.accountId ||
+            (row.kind === "transaction"
+              ? row.original.accountId === filters.accountId
+              : row.original.sourceAccountId === filters.accountId || row.original.destinationAccountId === filters.accountId)
+        )
+        .filter(
+          (row) =>
+            !filters.payeeId ||
+            (row.kind === "transaction" &&
+              (filters.payeeId === "none"
+                ? supportsPayee(row.original.type) && !row.original.payeeId
+                : row.original.payeeId === filters.payeeId))
+        )
+        .filter((row) => !filters.categoryId || (row.kind === "transaction" && row.original.categoryId === filters.categoryId))
+        .filter((row) => !filters.tagId || row.original.tags.includes(filters.tagId))
+        .filter((row) => !filters.type || row.type === filters.type)
+        .filter((row) => !filters.min || row.amount >= Number(filters.min))
+        .filter((row) => !filters.max || row.amount <= Number(filters.max))
+        .filter((row) => !filters.tax || (row.kind === "transaction" && String(row.original.taxRelevant) === filters.tax))
+        .filter((row) => !filters.reviewed || (row.kind === "transaction" && String(row.original.reviewed) === filters.reviewed))
+        .filter((row) => !filters.reconciled || (row.kind === "transaction" && String(row.original.reconciled) === filters.reconciled))
+        .filter(
+          (row) => !filters.recurring || (row.kind === "transaction" && String(Boolean(row.original.recurringRuleId)) === filters.recurring)
+        )
+        .sort((a, b) => b.date.localeCompare(a.date));
+    },
+    [dateRange, dateScopeMode, filters, period]
   );
 
-  const renderDateScopeControls = (variant: "toolbar" | "popover") => (
-    <div className={`date-scope-controls ${variant === "popover" ? "compact" : ""}`}>
-      <div className="field transactions-date-mode-field">
-        <span>View</span>
-        <div className="segmented transactions-date-mode" aria-label="Ledger date view">
-          <button className={dateScopeMode === "month" ? "active" : ""} onClick={() => setDateScopeMode("month")} type="button">
-            Month
-          </button>
-          <button className={dateScopeMode === "range" ? "active" : ""} onClick={() => setDateScopeMode("range")} type="button">
-            Range
-          </button>
-          <button className={dateScopeMode === "all" ? "active" : ""} onClick={() => setDateScopeMode("all")} type="button">
-            All
-          </button>
-        </div>
-      </div>
-      {dateScopeMode === "month" && (
-        <div className="period-switcher" aria-label="Ledger month">
-          <button className="icon-button" onClick={() => shiftMonth(-1)} title="Previous month" aria-label="Previous month" type="button">
-            <ChevronLeft size={16} />
-          </button>
-          <Field label="Month">
-            <input type="month" value={period} onChange={(event) => setPeriod(event.target.value)} />
-          </Field>
-          <button className="icon-button" onClick={() => shiftMonth(1)} title="Next month" aria-label="Next month" type="button">
-            <ChevronRight size={16} />
-          </button>
-        </div>
-      )}
-      {dateScopeMode === "range" && (
-        <div className="date-range-fields">
-          <Field label="Start">
-            <input type="date" value={dateRange.start} onChange={(event) => setDateRange((current) => ({ ...current, start: event.target.value }))} />
-          </Field>
-          <Field label="End">
-            <input type="date" value={dateRange.end} onChange={(event) => setDateRange((current) => ({ ...current, end: event.target.value }))} />
-          </Field>
-        </div>
-      )}
-    </div>
+  const ledgerRows = useMemo(() => filterRows(data), [filterRows, data]);
+  const current = paginate(ledgerRows, size, requested);
+  useEffect(() => {
+    if (current.page !== requested) setPage(current.page);
+  }, [current.page, requested]);
+  const active = current.rows.find((row) => keyOf(row) === selected);
+  const selectedRows = ledgerRows.flatMap((row) =>
+    row.kind === "transaction" && checked.has(row.id) && eligible(row) ? [row.original] : []
   );
-
-  const ledgerRows = useMemo<LedgerRow[]>(() => {
-    const txRows: LedgerRow[] = data.transactions.map((transaction) => ({
-      kind: "transaction",
-      id: transaction.id,
-      date: transaction.date,
-      label: transaction.notes || transaction.type.replace("_", " "),
-      type: transaction.type,
-      account: data.accounts.find((account) => account.id === transaction.accountId)?.name ?? "Unknown",
-      amount: transaction.amount,
-      original: transaction
-    }));
-    const transferRows: LedgerRow[] = data.transfers.map((transfer) => ({
-      kind: "transfer",
-      id: transfer.id,
-      date: transfer.date,
-      label: transfer.notes || "Transfer",
-      type: "transfer",
-      account: `${data.accounts.find((account) => account.id === transfer.sourceAccountId)?.name ?? "Source"} -> ${
-        data.accounts.find((account) => account.id === transfer.destinationAccountId)?.name ?? "Destination"
-      }`,
-      amount: transfer.amount,
-      original: transfer
-    }));
-
-    return [...txRows, ...transferRows]
-      .filter((row) => {
-        if (dateScopeMode === "all") return true;
-        if (dateScopeMode === "month") return row.date.startsWith(period);
-        const { start, end } = normalizedDateRange(dateRange);
-        return (!start || row.date >= start) && (!end || row.date <= end);
-      })
-      .filter((row) => {
-        const query = filters.query.trim().toLowerCase();
-        if (!query) return true;
-        const category =
-          row.kind === "transaction" ? data.categories.find((item) => item.id === row.original.categoryId)?.name ?? "" : "transfer";
-        const tags = row.original.tags.map((tagId) => data.tags.find((tag) => tag.id === tagId)?.name ?? tagId).join(" ");
-        return `${row.label} ${row.account} ${row.type} ${category} ${tags}`.toLowerCase().includes(query);
-      })
-      .filter((row) => !filters.accountId || (row.kind === "transaction" ? row.original.accountId === filters.accountId : row.original.sourceAccountId === filters.accountId || row.original.destinationAccountId === filters.accountId))
-      .filter((row) => !filters.categoryId || (row.kind === "transaction" && row.original.categoryId === filters.categoryId))
-      .filter((row) => !filters.tagId || row.original.tags.includes(filters.tagId))
-      .filter((row) => !filters.type || row.type === filters.type)
-      .filter((row) => !filters.min || row.amount >= Number(filters.min))
-      .filter((row) => !filters.max || row.amount <= Number(filters.max))
-      .filter((row) => !filters.tax || (row.kind === "transaction" && String(row.original.taxRelevant) === filters.tax))
-      .filter((row) => !filters.reviewed || (row.kind === "transaction" && String(row.original.reviewed) === filters.reviewed))
-      .filter((row) => !filters.reconciled || (row.kind === "transaction" && String(row.original.reconciled) === filters.reconciled))
-      .filter((row) => !filters.recurring || (row.kind === "transaction" && String(Boolean(row.original.recurringRuleId)) === filters.recurring))
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [data.accounts, data.categories, data.tags, data.transactions, data.transfers, dateRange, dateScopeMode, filters, period]);
-
+  const pageIds = current.rows.filter(eligible).map((row) => row.id);
+  const pageChecked = pageIds.length > 0 && pageIds.every((id) => checked.has(id));
+  const toggle = (ids: string[], check: boolean) => {
+    const next = new Set(checked);
+    ids.forEach((id) => (check ? next.add(id) : next.delete(id)));
+    setChecked(next);
+  };
+  const changePage = (n: number) => {
+    setSelected("");
+    setPage(n);
+    document.getElementById("ledger-tools")?.scrollIntoView({ block: "start" });
+  };
+  const nextEntry = (updated?: AppData) => {
+    const index = ledgerRows.findIndex((row) => keyOf(row) === selected);
+    const following = [...ledgerRows.slice(index + 1), ...ledgerRows.slice(0, index)].find(pending);
+    const result = updated ? filterRows(updated) : ledgerRows;
+    const nextIndex = following ? result.findIndex((row) => keyOf(row) === keyOf(following)) : -1;
+    if (nextIndex < 0) return setSelected("");
+    setPage(Math.floor(nextIndex / size) + 1);
+    setSelected(keyOf(result[nextIndex]));
+  };
+  useEffect(() => {
+    if (selected && inline) document.getElementById("entry-" + selected)?.scrollIntoView({ block: "nearest" });
+  }, [selected, inline]);
   const spendingChart = useMemo(() => {
     const categories = new Map<string, SpendingCategory>();
     const rows = new Map<string, SpendingChartRow>();
@@ -389,285 +302,358 @@ export const TransactionsScreen = ({ data, mutate }: { data: AppData; mutate: Mu
     };
   }, [data.accounts, data.categories, ledgerRows]);
 
-  const saveTransaction = async () => {
-    const payload = JSON.stringify({
-      ...txDraft,
-      amount: Number(txDraft.amount),
-      categoryId: txDraft.categoryId || undefined,
-      incomeSource: txDraft.type === "income" ? txDraft.incomeSource?.trim() || undefined : undefined
-    });
-    if (editingTx) {
-      await mutate(`/api/transactions/${txDraft.id}`, { method: "PUT", body: payload });
-    } else {
-      await mutate("/api/transactions", { method: "POST", body: payload });
-    }
-    closeEntryModal();
-  };
-
-  const saveTransfer = async () => {
-    const payload = JSON.stringify({ ...transferDraft, amount: Number(transferDraft.amount) });
-    if (editingTransfer) {
-      await mutate(`/api/transfers/${transferDraft.id}`, { method: "PUT", body: payload });
-    } else {
-      await mutate("/api/transfers", { method: "POST", body: payload });
-    }
-    closeEntryModal();
-  };
-
-  const deleteRow = async (row: LedgerRow) => {
-    if (!window.confirm(`Delete ${row.label}?`)) return;
-    await mutate(row.kind === "transaction" ? `/api/transactions/${row.id}` : `/api/transfers/${row.id}`, { method: "DELETE" });
-  };
-
-  const editRow = (row: LedgerRow) => {
-    if (row.kind === "transaction") {
-      setMode("transaction");
-      setTxDraft({ ...row.original });
-    } else {
-      setMode("transfer");
-      setTransferDraft({ ...row.original });
-    }
-    setEntryModalOpen(true);
-  };
-
-  const modalTitle = mode === "transaction" ? (editingTx ? "Edit Transaction" : "Add Transaction") : editingTransfer ? "Edit Transfer" : "Add Transfer";
-  const saveLabel = mode === "transaction" ? (editingTx ? "Save Transaction" : "Add Transaction") : editingTransfer ? "Save Transfer" : "Add Transfer";
-  const saveDisabled = mode === "transaction" ? !txDraft.accountId || !txDraft.amount : !transferDraft.amount || transferDraft.sourceAccountId === transferDraft.destinationAccountId;
-  const chartHeight = Math.max(280, spendingChart.rows.length * 56 + 120);
-
+  const chartHeight = Math.max(230, spendingChart.rows.length * 56 + 90);
+  const setTab = (needsReview: boolean) => setFilters({ ...filters, reviewed: needsReview ? "false" : "" });
   return (
     <div className="screen-stack transactions-screen">
-      <Panel
-        title={`Transactions Ledger (${ledgerRows.length})`}
-        className="transactions-primary-panel"
-        action={
-          <div className="transactions-ledger-actions">
-            {renderDateScopeControls("toolbar")}
-            <Field label="Account">
-              <select value={filters.accountId} onChange={(event) => setFilters({ ...filters, accountId: event.target.value })}>
-                <option value="">All accounts</option>
-                {data.accounts.map((account) => (
-                  <option value={account.id} key={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {hasColumnFilters && (
-              <button className="button ghost" onClick={clearAllFilters} type="button">
-                <RotateCcw size={16} />
-                Clear Filters
-              </button>
-            )}
-            <button className="button primary" onClick={openAddModal} type="button">
-              <PlusCircle size={16} />
-              Add Transaction
+      <div className="ledger-header">
+        {dateScopeMode === "month" ? (
+          <div className="button-row">
+            <button
+              aria-label="Previous month"
+              onClick={() => setPeriod(monthKey(new Date(Number(period.slice(0, 4)), Number(period.slice(5)) - 2, 1)))}
+            >
+              <ChevronLeft size={17} />
+            </button>
+            <MonthPicker value={period} onChange={setPeriod} />
+            <button
+              aria-label="Next month"
+              onClick={() => setPeriod(monthKey(new Date(Number(period.slice(0, 4)), Number(period.slice(5)), 1)))}
+            >
+              <ChevronRight size={17} />
             </button>
           </div>
-        }
-      >
-        {ledgerRows.length ? (
-          <div className="table-wrap transactions-table-wrap">
-            <table className="transactions-ledger-table">
-              <colgroup>
-                <col className="transactions-date-col" />
-                <col className="transactions-type-col" />
-                <col className="transactions-account-col" />
-                <col />
-                <col className="transactions-category-col" />
-                <col className="transactions-flags-col" />
-                <col className="transactions-amount-col" />
-                <col className="transactions-actions-col" />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>
-                    {renderFilterHeader(
-                      "Date",
-                      "date",
-                      renderDateScopeControls("popover")
-                    )}
-                  </th>
-                  <th>
-                    {renderFilterHeader(
-                      "Type",
-                      "type",
-                      <Field label="Type">
-                        <select value={filters.type} onChange={(event) => setFilters({ ...filters, type: event.target.value })}>
-                          <option value="">All</option>
-                          {[...transactionTypes, "transfer"].map((type) => (
-                            <option value={type} key={type}>
-                              {type.replace("_", " ")}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                    )}
-                  </th>
-                  <th>
-                    {renderFilterHeader(
-                      "Account",
-                      "account",
-                      <Field label="Account">
-                        <select value={filters.accountId} onChange={(event) => setFilters({ ...filters, accountId: event.target.value })}>
-                          <option value="">All accounts</option>
-                          {data.accounts.map((account) => (
-                            <option value={account.id} key={account.id}>
-                              {account.name}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                    )}
-                  </th>
-                  <th>
-                    {renderFilterHeader(
-                      "Details",
-                      "details",
-                      <div className="form-grid">
-                        <label className="search-field">
-                          <Search size={16} />
-                          <input value={filters.query} onChange={(event) => setFilters({ ...filters, query: event.target.value })} placeholder="Search notes, tags, accounts" />
-                        </label>
-                        <Field label="Tag">
-                          <select value={filters.tagId} onChange={(event) => setFilters({ ...filters, tagId: event.target.value })}>
-                            <option value="">All tags</option>
-                            {data.tags.map((tag) => (
-                              <option value={tag.id} key={tag.id}>
-                                {tag.name}
-                              </option>
-                            ))}
-                          </select>
-                        </Field>
-                      </div>
-                    )}
-                  </th>
-                  <th>
-                    {renderFilterHeader(
-                      "Category",
-                      "category",
-                      <Field label="Category">
-                        <select value={filters.categoryId} onChange={(event) => setFilters({ ...filters, categoryId: event.target.value })}>
-                          <option value="">All categories</option>
-                          {data.categories.map((category) => (
-                            <option value={category.id} key={category.id}>
-                              {category.name}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                    )}
-                  </th>
-                  <th>
-                    {renderFilterHeader(
-                      "Flags",
-                      "flags",
-                      <div className="form-grid">
-                        <Field label="Tax">
-                          <select value={filters.tax} onChange={(event) => setFilters({ ...filters, tax: event.target.value })}>
-                            <option value="">Any</option>
-                            <option value="true">Tax relevant</option>
-                            <option value="false">Not tax relevant</option>
-                          </select>
-                        </Field>
-                        <Field label="Reviewed">
-                          <select value={filters.reviewed} onChange={(event) => setFilters({ ...filters, reviewed: event.target.value })}>
-                            <option value="">Any</option>
-                            <option value="true">Reviewed</option>
-                            <option value="false">Unreviewed</option>
-                          </select>
-                        </Field>
-                        <Field label="Reconciled">
-                          <select value={filters.reconciled} onChange={(event) => setFilters({ ...filters, reconciled: event.target.value })}>
-                            <option value="">Any</option>
-                            <option value="true">Reconciled</option>
-                            <option value="false">Unreconciled</option>
-                          </select>
-                        </Field>
-                        <Field label="Recurring">
-                          <select value={filters.recurring} onChange={(event) => setFilters({ ...filters, recurring: event.target.value })}>
-                            <option value="">Any</option>
-                            <option value="true">Recurring</option>
-                            <option value="false">Manual</option>
-                          </select>
-                        </Field>
-                      </div>
-                    )}
-                  </th>
-                  <th className="numeric">
-                    {renderFilterHeader(
-                      "Amount",
-                      "amount",
-                      <div className="form-grid">
-                        <Field label="Minimum">
-                          <input type="number" value={filters.min} onChange={(event) => setFilters({ ...filters, min: event.target.value })} />
-                        </Field>
-                        <Field label="Maximum">
-                          <input type="number" value={filters.max} onChange={(event) => setFilters({ ...filters, max: event.target.value })} />
-                        </Field>
-                      </div>,
-                      "right"
-                    )}
-                  </th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ledgerRows.map((row) => {
-                  const transaction = row.kind === "transaction" ? row.original : null;
-                  const categoryLabel = transaction ? data.categories.find((category) => category.id === transaction.categoryId)?.name ?? "Uncategorized" : "Transfer";
-                  return (
-                    <tr key={`${row.kind}-${row.id}`}>
-                      <td>{row.date}</td>
-                      <td>
-                        <StatusPill tone={row.type === "expense" ? "warn" : row.type === "income" ? "good" : "info"}>{row.type.replace("_", " ")}</StatusPill>
-                      </td>
-                      <td>
-                        <strong>{row.account}</strong>
-                      </td>
-                      <td>
-                        <strong>{row.label}</strong>
-                        <span className="muted">{row.kind === "transaction" ? [transaction?.incomeSource, "Transaction"].filter(Boolean).join(" - ") : "Transfer"}</span>
-                      </td>
-                      <td>{categoryLabel}</td>
-                      <td>
-                        <div className="flag-row">
-                          {transaction?.taxRelevant && <StatusPill tone="warn">tax</StatusPill>}
-                          {transaction?.reviewed && <StatusPill tone="good">reviewed</StatusPill>}
-                          {transaction?.reconciled && <StatusPill tone="info">reconciled</StatusPill>}
-                          {transaction?.recurringRuleId && <StatusPill>recurring</StatusPill>}
-                          {row.kind === "transfer" && <StatusPill tone="info">{row.original.status}</StatusPill>}
-                        </div>
-                      </td>
-                      <td className="numeric">{currency(row.amount)}</td>
-                      <td className="actions-cell transactions-action-cell">
-                        {transaction && (
-                          <button className="icon-button" onClick={() => mutate(`/api/transactions/${transaction.id}/duplicate`, { method: "POST", body: JSON.stringify({}) })} title="Duplicate transaction" aria-label={`Duplicate ${row.label}`} type="button">
-                            <Copy size={15} />
-                          </button>
-                        )}
-                        <button className="button small ghost" onClick={() => editRow(row)} title={row.kind === "transaction" ? "Edit Transaction" : "Edit Transfer"} type="button">
-                          <Pencil size={15} />
-                          {row.kind === "transaction" ? "Edit Transaction" : "Edit Transfer"}
-                        </button>
-                        <button className="icon-button danger" onClick={() => deleteRow(row)} title="Delete" aria-label={`Delete ${row.label}`} type="button">
-                          <Trash2 size={15} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
         ) : (
-          <EmptyState title="No transactions found" detail={`No ledger entries match ${dateScopeLabel}.`} />
+          <button className="button" aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>
+            {dateScopeLabel}
+          </button>
         )}
-      </Panel>
-
+        <button className="button primary global-add" onClick={() => onAddChange(true)}>
+          <Plus size={19} />
+          Add entry
+        </button>
+      </div>
+      <div className={"ledger-layout" + (active && inline ? " with-editor" : "")}>
+        <div className="ledger">
+          <div id="ledger-tools" className="ledger-tools">
+            <label className="search-field">
+              <Search size={19} />
+              <input
+                placeholder="Search transactions"
+                aria-label="Search transactions"
+                value={filters.query}
+                onChange={(e) => setFilters({ ...filters, query: e.target.value })}
+              />
+            </label>
+            <button className="button" aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>
+              <SlidersHorizontal size={18} />
+              Filters{filterCount ? " (" + filterCount + ")" : ""}
+            </button>
+            <button
+              className="button"
+              aria-pressed={selecting}
+              title="Select entries to assign a payee"
+              onClick={() => {
+                setSelecting(!selecting);
+                resetSelection();
+              }}
+            >
+              <ListChecks size={17} />
+              {selecting ? "Done" : "Select"}
+            </button>
+          </div>
+          {filterOpen && (
+            <section className="panel filter-panel">
+              <div className="segmented">
+                {(["month", "range", "all"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    aria-pressed={dateScopeMode === mode}
+                    className={dateScopeMode === mode ? "active" : ""}
+                    onClick={() => setDateScopeMode(mode)}
+                  >
+                    {mode === "all" ? "All history" : mode === "month" ? "Month" : "Range"}
+                  </button>
+                ))}
+              </div>
+              <div className="form-grid">
+                {dateScopeMode === "range" && (
+                  <>
+                    <Field label="Start">
+                      <input type="date" value={dateRange.start} onChange={(e) => setDateRange({ ...dateRange, start: e.target.value })} />
+                    </Field>
+                    <Field label="End">
+                      <input type="date" value={dateRange.end} onChange={(e) => setDateRange({ ...dateRange, end: e.target.value })} />
+                    </Field>
+                  </>
+                )}
+                <Field label="Account">
+                  <select value={filters.accountId} onChange={(e) => setFilters({ ...filters, accountId: e.target.value })}>
+                    <option value="">All accounts</option>
+                    {data.accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Payee">
+                  <select value={filters.payeeId} onChange={(e) => setFilters({ ...filters, payeeId: e.target.value })}>
+                    <option value="">All payees</option>
+                    <option value="none">Unassigned</option>
+                    {data.payees.map((p) => (
+                      <option value={p.id} key={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Category">
+                  <select value={filters.categoryId} onChange={(e) => setFilters({ ...filters, categoryId: e.target.value })}>
+                    <option value="">All categories</option>
+                    {data.categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Tag">
+                  <select value={filters.tagId} onChange={(e) => setFilters({ ...filters, tagId: e.target.value })}>
+                    <option value="">All tags</option>
+                    {data.tags.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Type">
+                  <select value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value })}>
+                    <option value="">All types</option>
+                    {["expense", "income", "transfer", "refund", "adjustment", "investment_contribution"].map((t) => (
+                      <option key={t} value={t}>
+                        {t.replace("_", " ")}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Minimum">
+                  <input type="number" value={filters.min} onChange={(e) => setFilters({ ...filters, min: e.target.value })} />
+                </Field>
+                <Field label="Maximum">
+                  <input type="number" value={filters.max} onChange={(e) => setFilters({ ...filters, max: e.target.value })} />
+                </Field>
+                <Field label="Tax">
+                  <select value={filters.tax} onChange={(event) => setFilters({ ...filters, tax: event.target.value })}>
+                    <option value="">Any</option>
+                    <option value="true">Tax relevant</option>
+                    <option value="false">Not tax relevant</option>
+                  </select>
+                </Field>
+                <Field label="Reviewed">
+                  <select value={filters.reviewed} onChange={(event) => setFilters({ ...filters, reviewed: event.target.value })}>
+                    <option value="">Any</option>
+                    <option value="true">Reviewed</option>
+                    <option value="false">Unreviewed</option>
+                  </select>
+                </Field>
+                <Field label="Reconciled">
+                  <select value={filters.reconciled} onChange={(event) => setFilters({ ...filters, reconciled: event.target.value })}>
+                    <option value="">Any</option>
+                    <option value="true">Reconciled</option>
+                    <option value="false">Unreconciled</option>
+                  </select>
+                </Field>
+                <Field label="Recurring">
+                  <select value={filters.recurring} onChange={(event) => setFilters({ ...filters, recurring: event.target.value })}>
+                    <option value="">Any</option>
+                    <option value="true">Recurring</option>
+                    <option value="false">Manual</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="button-row">
+                <button
+                  className="button"
+                  onClick={() => {
+                    setDateScopeMode("month");
+                    setPeriod(currentPeriod());
+                    setDateRange(defaultDateRange());
+                    setFilters(emptyFilters);
+                  }}
+                >
+                  Clear filters
+                </button>
+                <button className="button primary" onClick={() => setFilterOpen(false)}>
+                  Done
+                </button>
+              </div>
+            </section>
+          )}
+          <div className="tabs">
+            <button aria-pressed={!review} onClick={() => setTab(false)}>
+              All entries
+            </button>
+            <button aria-pressed={review} onClick={() => setTab(true)}>
+              Needs review <b>{ledgerRows.filter(pending).length}</b>
+            </button>
+          </div>
+          {selecting && (
+            <div className="selection-bar button-row">
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  disabled={!pageIds.length}
+                  checked={pageChecked}
+                  onChange={(e) => toggle(pageIds, e.target.checked)}
+                />
+                Page
+              </label>
+              <button className="text-btn" onClick={() => setChecked(new Set(ledgerRows.filter(eligible).map((row) => row.id)))}>
+                All matching expenses & refunds
+              </button>
+              <button onClick={resetSelection}>Clear</button>
+              <button className="button primary" disabled={!selectedRows.length} onClick={() => setAssign(true)}>
+                Assign payee ({selectedRows.length})
+              </button>
+            </div>
+          )}
+          <div className="ledger-labels">
+            <span>Transaction</span>
+            <span>Account</span>
+            <span>Amount</span>
+          </div>
+          {current.rows.map((row) => {
+            const tx = row.kind === "transaction" ? row.original : undefined;
+            const category = data.categories.find((c) => c.id === tx?.categoryId);
+            const detail = tx
+              ? [
+                  tx.payeeId && tx.notes,
+                  tx.incomeSource,
+                  category?.name,
+                  tx.type.replace("_", " "),
+                  tx.taxRelevant && "Tax",
+                  tx.reviewed && "Reviewed",
+                  tx.reconciled && "Reconciled",
+                  tx.recurringRuleId && "Recurring"
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : row.kind === "transfer"
+                ? "Transfer · " + row.original.status
+                : "";
+            return (
+              <div className="ledger-line" key={keyOf(row)} id={"entry-" + keyOf(row)}>
+                {selecting && (
+                  <input
+                    type="checkbox"
+                    aria-label={"Select " + row.label}
+                    disabled={!eligible(row)}
+                    checked={checked.has(row.id)}
+                    onChange={(e) => toggle([row.id], e.target.checked)}
+                  />
+                )}
+                <button className="ledger-entry" aria-pressed={selected === keyOf(row)} onClick={() => setSelected(keyOf(row))}>
+                  <span className="ledger-name">
+                    <EntryIcon entry={tx} data={data} />
+                    <span>
+                      <strong>{row.label}</strong>
+                      <small>
+                        {dateScopeMode === "month" ? shortDate(row.date) : formatDate(row.date)} · {detail}
+                      </small>
+                    </span>
+                  </span>
+                  <span className="ledger-account">{row.account}</span>
+                  {tx ? <SignedAmount entry={tx} /> : <strong className="numeric">{currency(row.amount)}</strong>}
+                </button>
+              </div>
+            );
+          })}
+          {!ledgerRows.length && <EmptyState title="No matching entries" detail={dateScopeLabel} />}
+          <div className="pagination">
+            <span aria-live="polite">
+              {current.first}–{current.end} of {ledgerRows.length}
+            </span>
+            <label>
+              Per page
+              <select
+                aria-label="Entries per page"
+                value={size}
+                onChange={(e) => {
+                  const next = pageSizeFor(Number(e.target.value));
+                  setSize(next);
+                  localStorage.setItem(pageKey, String(next));
+                  changePage(1);
+                }}
+              >
+                {pageSizes.map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <div>
+              <button disabled={current.page === 1} aria-label="First page" onClick={() => changePage(1)}>
+                <ChevronsLeft />
+              </button>
+              <button disabled={current.page === 1} aria-label="Previous page" onClick={() => changePage(current.page - 1)}>
+                <ChevronLeft />
+              </button>
+              <span>
+                {current.page} / {current.pages}
+              </span>
+              <button disabled={current.page === current.pages} aria-label="Next page" onClick={() => changePage(current.page + 1)}>
+                <ChevronRight />
+              </button>
+              <button disabled={current.page === current.pages} aria-label="Last page" onClick={() => changePage(current.pages)}>
+                <ChevronsRight />
+              </button>
+            </div>
+          </div>
+        </div>
+        {active && (
+          <EntryForm
+            key={selected}
+            data={data}
+            mutate={mutate}
+            entry={active}
+            inline={inline}
+            onClose={() => setSelected("")}
+            onNext={nextEntry}
+          />
+        )}
+      </div>
+      {add && (
+        <EntryForm
+          data={data}
+          mutate={mutate}
+          onClose={() => onAddChange(false)}
+          date={dateForCurrentScope()}
+          accountId={filters.accountId || undefined}
+          categoryId={filters.categoryId || undefined}
+        />
+      )}
+      {assign && (
+        <AssignPayee
+          rows={selectedRows}
+          mutate={mutate}
+          data={data}
+          close={(saved) => {
+            setAssign(false);
+            if (saved) {
+              resetSelection();
+              setSelecting(false);
+            }
+          }}
+        />
+      )}
       <Panel
         title="Spending by Account and Category"
-        action={<StatusPill tone="info">{selectedAccount ? `${selectedAccount.name} - ${dateScopeLabel}` : `All accounts - ${dateScopeLabel}`}</StatusPill>}
+        action={
+          <StatusPill tone="info">
+            {selectedAccount ? `${selectedAccount.name} - ${dateScopeLabel}` : `All accounts - ${dateScopeLabel}`}
+          </StatusPill>
+        }
       >
         <div className="chart-box transaction-spending-chart">
           {spendingChart.rows.length ? (
@@ -676,7 +662,10 @@ export const TransactionsScreen = ({ data, mutate }: { data: AppData; mutate: Mu
                 <CartesianGrid stroke="#24303d" />
                 <XAxis type="number" stroke="#8ea3b8" tickFormatter={(value) => currency(Number(value)).replace(".00", "")} />
                 <YAxis type="category" dataKey="account" stroke="#8ea3b8" width={150} />
-                <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                <Tooltip
+                  formatter={(value) => currency(Number(value))}
+                  contentStyle={{ background: "#0c1118", border: "1px solid #263447" }}
+                />
                 <Legend />
                 {spendingChart.categories.map((category) => (
                   <Bar key={category.key} dataKey={category.key} name={category.name} stackId="spending" fill={category.color} />
@@ -688,158 +677,6 @@ export const TransactionsScreen = ({ data, mutate }: { data: AppData; mutate: Mu
           )}
         </div>
       </Panel>
-
-      {entryModalOpen && (
-        <Modal
-          title={modalTitle}
-          onClose={closeEntryModal}
-          footer={
-            <>
-              <button className="button ghost" onClick={closeEntryModal} type="button">
-                Cancel
-              </button>
-              <button className="button primary" onClick={mode === "transaction" ? saveTransaction : saveTransfer} disabled={saveDisabled} type="button">
-                <Save size={16} />
-                {saveLabel}
-              </button>
-            </>
-          }
-        >
-          {!editingTx && !editingTransfer && (
-            <div className="segmented">
-              <button className={mode === "transaction" ? "active" : ""} onClick={() => setMode("transaction")} type="button">
-                Transaction
-              </button>
-              <button className={mode === "transfer" ? "active" : ""} onClick={() => setMode("transfer")} type="button">
-                Transfer
-              </button>
-            </div>
-          )}
-
-          {mode === "transaction" ? (
-            <div className="form-grid">
-              <Field label="Date">
-                <input type="date" value={txDraft.date} onChange={(event) => setTxDraft({ ...txDraft, date: event.target.value })} />
-              </Field>
-              <Field label="Type">
-                <select value={txDraft.type} onChange={(event) => setTxDraft({ ...txDraft, type: event.target.value as TransactionType })}>
-                  {transactionTypes.map((type) => (
-                    <option value={type} key={type}>
-                      {type.replace("_", " ")}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Account">
-                <select value={txDraft.accountId} onChange={(event) => setTxDraft({ ...txDraft, accountId: event.target.value })}>
-                  {data.accounts.map((account) => (
-                    <option value={account.id} key={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Amount">
-                <input type="number" step="0.01" value={txDraft.amount} onChange={(event) => setTxDraft({ ...txDraft, amount: Number(event.target.value) })} />
-              </Field>
-              {txDraft.type === "income" && (
-                <Field label="Income Source">
-                  <input list="transaction-income-source-options" value={txDraft.incomeSource ?? ""} onChange={(event) => setTxDraft({ ...txDraft, incomeSource: event.target.value })} />
-                </Field>
-              )}
-              <datalist id="transaction-income-source-options">
-                {incomeSourceOptions.map((source) => (
-                  <option value={source} key={source} />
-                ))}
-              </datalist>
-              <Field label="Category">
-                <select value={txDraft.categoryId ?? ""} onChange={(event) => setTxDraft({ ...txDraft, categoryId: event.target.value || undefined })}>
-                  <option value="">Uncategorized</option>
-                  {data.categories
-                    .filter((category) => !category.archived)
-                    .map((category) => (
-                      <option value={category.id} key={category.id}>
-                        {category.name}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-              <Field label="Tags">
-                <select multiple value={txDraft.tags} onChange={(event) => setTxDraft({ ...txDraft, tags: Array.from(event.target.selectedOptions, (option) => option.value) })}>
-                  {data.tags.map((tag) => (
-                    <option value={tag.id} key={tag.id}>
-                      {tag.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Notes">
-                <textarea rows={3} value={txDraft.notes} onChange={(event) => setTxDraft({ ...txDraft, notes: event.target.value })} />
-              </Field>
-              <div className="check-grid">
-                <label className="check-row">
-                  <input type="checkbox" checked={txDraft.taxRelevant} onChange={(event) => setTxDraft({ ...txDraft, taxRelevant: event.target.checked })} />
-                  Tax relevant
-                </label>
-                <label className="check-row">
-                  <input type="checkbox" checked={txDraft.reviewed} onChange={(event) => setTxDraft({ ...txDraft, reviewed: event.target.checked })} />
-                  Reviewed
-                </label>
-                <label className="check-row">
-                  <input type="checkbox" checked={txDraft.reconciled} onChange={(event) => setTxDraft({ ...txDraft, reconciled: event.target.checked })} />
-                  Reconciled
-                </label>
-              </div>
-            </div>
-          ) : (
-            <div className="form-grid">
-              <Field label="Date">
-                <input type="date" value={transferDraft.date} onChange={(event) => setTransferDraft({ ...transferDraft, date: event.target.value })} />
-              </Field>
-              <Field label="Source">
-                <select value={transferDraft.sourceAccountId} onChange={(event) => setTransferDraft({ ...transferDraft, sourceAccountId: event.target.value })}>
-                  {data.accounts.map((account) => (
-                    <option value={account.id} key={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Destination">
-                <select value={transferDraft.destinationAccountId} onChange={(event) => setTransferDraft({ ...transferDraft, destinationAccountId: event.target.value })}>
-                  {data.accounts.map((account) => (
-                    <option value={account.id} key={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Amount">
-                <input type="number" step="0.01" value={transferDraft.amount} onChange={(event) => setTransferDraft({ ...transferDraft, amount: Number(event.target.value) })} />
-              </Field>
-              <Field label="Status">
-                <select value={transferDraft.status} onChange={(event) => setTransferDraft({ ...transferDraft, status: event.target.value as Transfer["status"] })}>
-                  <option value="scheduled">scheduled</option>
-                  <option value="posted">posted</option>
-                  <option value="reconciled">reconciled</option>
-                </select>
-              </Field>
-              <Field label="Tags">
-                <select multiple value={transferDraft.tags} onChange={(event) => setTransferDraft({ ...transferDraft, tags: Array.from(event.target.selectedOptions, (option) => option.value) })}>
-                  {data.tags.map((tag) => (
-                    <option value={tag.id} key={tag.id}>
-                      {tag.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Notes">
-                <textarea rows={3} value={transferDraft.notes} onChange={(event) => setTransferDraft({ ...transferDraft, notes: event.target.value })} />
-              </Field>
-            </div>
-          )}
-        </Modal>
-      )}
     </div>
   );
-};
+}

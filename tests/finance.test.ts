@@ -19,6 +19,7 @@ import { findDuplicateTransactions } from "../src/shared/csv";
 
 const baseData = (): AppData => ({
   version: 1,
+  payees: [],
   accounts: [
     { id: "a", name: "Checking", type: "Personal Spending", startingBalance: 100, createdAt: "2026-06-01T00:00:00.000Z", archived: false, notes: "" },
     { id: "b", name: "Savings", type: "Savings", startingBalance: 50, createdAt: "2026-06-01T00:00:00.000Z", archived: false, notes: "" }

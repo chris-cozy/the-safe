@@ -1,3 +1,4 @@
+import { nameKey } from "./payees";
 import type { Transaction } from "./types";
 
 export const escapeCsv = (value: unknown) => {
@@ -55,7 +56,7 @@ export const parseCsv = (text: string): string[][] => {
 };
 
 type DuplicateComparable = Pick<Transaction, "date" | "accountId" | "amount" | "type" | "notes"> &
-  Partial<Pick<Transaction, "importSource" | "externalId">>;
+  Partial<Pick<Transaction, "importSource" | "externalId">> & { payeeName?: string };
 
 const transactionImportIdentity = (transaction: DuplicateComparable) => {
   const importSource = transaction.importSource?.trim().toLowerCase();
@@ -73,15 +74,30 @@ export const transactionSignature = (transaction: Pick<Transaction, "date" | "ac
     transaction.notes.trim().toLowerCase()
   ].join("|");
 
-export const findDuplicateTransactions = (
-  incoming: DuplicateComparable[],
-  existing: DuplicateComparable[]
-) => {
+export const findDuplicateTransactions = (incoming: DuplicateComparable[], existing: DuplicateComparable[]) => {
   const importIdentities = new Set(existing.map(transactionImportIdentity).filter(Boolean));
-  const signatures = new Set(existing.map(transactionSignature));
+  const signatures = new Map<string, Set<string>>();
+  for (const row of existing) {
+    const signature = transactionSignature(row);
+    const names = signatures.get(signature) ?? new Set<string>();
+    names.add(nameKey(row.payeeName ?? ""));
+    signatures.set(signature, names);
+    // A legacy CSV may still contain the original combined description.
+    if (row.payeeName) {
+      const combined = transactionSignature({ ...row, notes: row.payeeName + " " + row.notes });
+      const aliases = signatures.get(combined) ?? new Set<string>();
+      aliases.add(nameKey(row.payeeName));
+      signatures.set(combined, aliases);
+    }
+  }
   return incoming.map((transaction) => {
     const importIdentity = transactionImportIdentity(transaction);
     if (importIdentity) return importIdentities.has(importIdentity);
-    return signatures.has(transactionSignature(transaction));
+    const known = signatures.get(transactionSignature(transaction));
+    const payee = nameKey(transaction.payeeName ?? "");
+    if (known && (!payee || known.has("") || known.has(payee))) return true;
+    if (!payee) return false;
+    const legacy = transactionSignature({ ...transaction, notes: payee + " " + transaction.notes });
+    return signatures.get(legacy)?.has("") ?? false;
   });
 };

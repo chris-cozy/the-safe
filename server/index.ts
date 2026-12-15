@@ -1,3 +1,5 @@
+import { assignPayee, mergePayees, resolvePayee, savePayee } from "./payees";
+import { supportsPayee } from "../src/shared/payees";
 import express from "express";
 import path from "path";
 import { randomUUID } from "crypto";
@@ -328,6 +330,22 @@ app.post("/api/tags/:id/merge", (req, res) => {
   res.json(data);
 });
 
+app.post("/api/payees", (req, res) => {
+  res.status(201).json(store.update(draft => savePayee(draft, req.body.name)));
+});
+
+app.put("/api/payees/:id", (req, res) => {
+  res.json(store.update(draft => savePayee(draft, req.body.name, req.params.id)));
+});
+
+app.post("/api/payees/:id/merge", (req, res) => {
+  res.json(store.update(draft => mergePayees(draft, req.params.id, req.body.targetPayeeId)));
+});
+
+app.post("/api/transactions/assign-payee", (req, res) => {
+  res.json(store.update(draft => assignPayee(draft, req.body)));
+});
+
 app.post("/api/transactions", (req, res) => {
   const timestamp = now();
   const transaction: Transaction = {
@@ -353,7 +371,10 @@ app.post("/api/transactions", (req, res) => {
     createdAt: timestamp,
     updatedAt: timestamp
   };
-  const data = store.update((draft) => draft.transactions.push(transaction));
+  const data = store.update((draft) => {
+    if (supportsPayee(transaction.type)) transaction.payeeId = resolvePayee(draft, req.body);
+    draft.transactions.push(transaction);
+  });
   res.status(201).json(data);
 });
 
@@ -362,9 +383,11 @@ app.put("/api/transactions/:id", (req, res) => {
     const index = findIndex(draft.transactions, req.params.id);
     if (index === -1) throw new Error("Transaction not found.");
     const existing = draft.transactions[index];
+    const { payeeName, ...fields } = req.body;
     draft.transactions[index] = {
       ...existing,
-      ...req.body,
+      ...fields,
+      payeeId: supportsPayee(fields.type ?? existing.type) ? resolvePayee(draft, req.body, existing.payeeId) : undefined,
       amount: requireNumber(req.body.amount, existing.amount),
       tags: req.body.tags === undefined ? existing.tags : safeTags(req.body.tags),
       incomeSource: req.body.incomeSource === undefined ? existing.incomeSource : String(req.body.incomeSource || "").trim() || undefined,
@@ -767,6 +790,7 @@ app.get("/api/export/transactions.csv", (req, res) => {
       category: data.categories.find((category) => category.id === transaction.categoryId)?.name || "",
       tags: transaction.tags.map((tagId) => data.tags.find((tag) => tag.id === tagId)?.name || tagId).join("; "),
       notes: transaction.notes,
+      payee: data.payees.find(p => p.id === transaction.payeeId)?.name ?? "",
       incomeSource: transaction.incomeSource || "",
       depositGroupId: transaction.depositGroupId || "",
       depositGroupTotal: transaction.depositGroupTotal || "",
@@ -787,6 +811,7 @@ app.get("/api/export/transactions.csv", (req, res) => {
     { key: "category", label: "Category" },
     { key: "tags", label: "Tags" },
     { key: "notes", label: "Notes" },
+    { key: "payee", label: "Payee" },
     { key: "incomeSource", label: "Income Source" },
     { key: "depositGroupId", label: "Deposit Group ID" },
     { key: "depositGroupTotal", label: "Deposit Group Total" },
@@ -837,7 +862,7 @@ app.use((error: Error, _req: express.Request, res: express.Response, _next: expr
   res.status(400).json({ error: error.message || "Request failed." });
 });
 
-app.listen(port, () => {
+app.listen(port, process.env.HOST || "0.0.0.0", () => {
   console.log(`The Safe listening on http://localhost:${port}`);
   console.log(`Local SQLite database: ${store.dbFile}`);
 });

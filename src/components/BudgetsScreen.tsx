@@ -4,7 +4,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Toolti
 import type { MutateFinanceData } from "../api";
 import type { AppData, Budget } from "../shared/types";
 import { budgetPerformance, currency, monthKey } from "../shared/finance";
-import { EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
+import { AsyncButton, ConfirmButton, EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
 
 type BudgetDraft = Pick<Budget, "id" | "scope" | "categoryId" | "accountId" | "period" | "amount" | "notes" | "active">;
 
@@ -24,14 +24,17 @@ const blankBudget = (period: string, categoryId = "", accountId = ""): BudgetDra
   active: true
 });
 
-export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinanceData }) => {
-  const [period, setPeriod] = useState(monthKey(new Date()));
+export const BudgetsScreen = ({ data, mutate, initialPeriod }: { data: AppData; mutate: MutateFinanceData; initialPeriod?: string }) => {
+  const [period, setPeriod] = useState(initialPeriod ?? monthKey(new Date()));
   const [draft, setDraft] = useState<BudgetDraft>(blankBudget(period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const performance = useMemo(() => budgetPerformance(data, period), [data, period]);
   const editing = Boolean(draft.id);
   const categoryOptions = useMemo(
-    () => data.categories.filter((category) => !category.archived && (category.type === "expense" || category.type === "general" || category.type === "tax")),
+    () =>
+      data.categories.filter(
+        (category) => !category.archived && (category.type === "expense" || category.type === "general" || category.type === "tax")
+      ),
     [data.categories]
   );
   const accountOptions = useMemo(() => data.accounts.filter((account) => !account.archived), [data.accounts]);
@@ -39,7 +42,7 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
     () =>
       performance.map((item) => ({
         ...item,
-        name: item.budget.scope === "account" ? item.account?.name ?? "Unknown account" : item.category?.name ?? "Unknown category",
+        name: item.budget.scope === "account" ? (item.account?.name ?? "Unknown account") : (item.category?.name ?? "Unknown category"),
         scopeLabel: item.budget.scope === "account" ? "Account" : "Category",
         budgetAmount: item.budget.amount,
         actualAmount: item.actual
@@ -94,7 +97,7 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
   return (
     <div className="screen-grid budgets-layout">
       <Panel
-        title="Budgets"
+        title="Monthly limits"
         className="budgets-primary-panel"
         action={
           <div className="budgets-panel-actions">
@@ -109,7 +112,7 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
         }
       >
         <div className="table-wrap budgets-table-wrap">
-          <table className="budgets-table">
+          <table data-responsive="true" className="budgets-table">
             <colgroup>
               <col />
               <col className="budget-money-col" />
@@ -133,31 +136,49 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
             <tbody>
               {performanceRows.map((item) => (
                 <tr key={item.budget.id}>
-                  <td>
+                  <td data-label="Budget for">
                     <strong>{item.name}</strong>
                     <span className="muted">{item.scopeLabel}</span>
                     <span className="muted">{item.budget.notes || "No notes"}</span>
                   </td>
-                  <td className="numeric">{currency(item.budget.amount)}</td>
-                  <td className="numeric">{currency(item.actual)}</td>
-                  <td className="numeric">{currency(item.remaining)}</td>
-                  <td className="numeric">{item.percentUsed.toFixed(1)}%</td>
-                  <td className="budget-status-cell">{item.overBudget ? <StatusPill tone="bad">over</StatusPill> : <StatusPill tone="good">on track</StatusPill>}</td>
+                  <td data-label="Budget" className="numeric">
+                    {currency(item.budget.amount)}
+                  </td>
+                  <td data-label="Actual" className="numeric">
+                    {currency(item.actual)}
+                  </td>
+                  <td data-label="Remaining" className="numeric">
+                    {currency(item.remaining)}
+                  </td>
+                  <td data-label="Used" className="numeric">
+                    {item.percentUsed.toFixed(1)}%
+                    <progress aria-label={item.name} max="100" value={item.percentUsed} className={item.overBudget ? "over" : ""} />
+                  </td>
+                  <td data-label="Status" className="budget-status-cell">
+                    {item.overBudget ? <StatusPill tone="bad">over</StatusPill> : <StatusPill tone="good">on track</StatusPill>}
+                  </td>
                   <td className="actions-cell budget-table-actions">
                     <button className="button small" onClick={() => editBudget(item.budget)}>
                       <Pencil size={15} />
                       Edit Budget
                     </button>
-                    <button className="icon-button danger" onClick={() => mutate(`/api/budgets/${item.budget.id}`, { method: "DELETE" })} title="Delete budget">
+                    <ConfirmButton
+                      label="Delete budget"
+                      prompt={"Delete the " + item.name + " budget for " + period + "?"}
+                      onConfirm={() => mutate("/api/budgets/" + item.budget.id, { method: "DELETE" })}
+                    >
                       <Trash2 size={15} />
-                    </button>
+                    </ConfirmButton>
                   </td>
                 </tr>
               ))}
               {!performanceRows.length && (
                 <tr>
                   <td colSpan={7}>
-                    <EmptyState title="No budgets for this period" detail="Add a category or account budget to start tracking performance." />
+                    <EmptyState
+                      title="No budgets for this period"
+                      detail="Add a category or account budget to start tracking performance."
+                    />
                   </td>
                 </tr>
               )}
@@ -172,7 +193,13 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
             <ResponsiveContainer width="100%" height={performanceChartHeight}>
               <BarChart data={performanceRows} layout="vertical" margin={{ top: 12, right: 18, bottom: 12, left: 8 }} barCategoryGap={18}>
                 <CartesianGrid stroke="#1d2938" strokeDasharray="3 3" horizontal={false} />
-                <XAxis type="number" stroke="#8ea3b8" tickFormatter={(value) => currency(Number(value))} tickLine={false} axisLine={{ stroke: "#263447" }} />
+                <XAxis
+                  type="number"
+                  stroke="#8ea3b8"
+                  tickFormatter={(value) => currency(Number(value))}
+                  tickLine={false}
+                  axisLine={{ stroke: "#263447" }}
+                />
                 <YAxis type="category" dataKey="name" width={118} stroke="#a8bac9" tickLine={false} axisLine={false} />
                 <Tooltip
                   formatter={(value, name) => [currency(Number(value)), String(name)]}
@@ -204,16 +231,20 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
               <button className="button ghost" onClick={closeBudgetModal}>
                 Cancel
               </button>
-              <button className="button primary" onClick={saveBudget} disabled={!targetSelected || !draft.amount}>
+              <AsyncButton className="button primary" onClick={saveBudget} disabled={!targetSelected || !draft.amount}>
                 <Save size={16} />
                 {editing ? "Save Budget" : "Create Budget"}
-              </button>
+              </AsyncButton>
             </>
           }
         >
           <div className="form-grid budget-modal-form">
             <Field label="Period">
-              <input type="month" value={draft.period} onChange={(event) => setDraft((current) => ({ ...current, period: event.target.value }))} />
+              <input
+                type="month"
+                value={draft.period}
+                onChange={(event) => setDraft((current) => ({ ...current, period: event.target.value }))}
+              />
             </Field>
             <Field label="Budget Type">
               <select
@@ -254,7 +285,13 @@ export const BudgetsScreen = ({ data, mutate }: { data: AppData; mutate: MutateF
               </Field>
             )}
             <Field label="Budget Amount">
-              <input type="number" min="0" step="0.01" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: Number(event.target.value) })} />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={draft.amount}
+                onChange={(event) => setDraft({ ...draft, amount: Number(event.target.value) })}
+              />
             </Field>
             <Field label="Notes">
               <textarea rows={4} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />

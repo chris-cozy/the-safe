@@ -123,11 +123,13 @@ That deletes the `safe-data` volume and permanently removes the local Docker dat
 
 ## Backup And Restore
 
-In the app, open `Backup / Restore`.
+In the app, open `Data & backups` and select `Backup & restore`.
 
 - `Download Backup` exports the complete app state as JSON.
 - Restore accepts a previously exported JSON backup and replaces the current local data file.
-- CSV export is available from `Import / Export`, but CSV is not a full backup.
+- Use `CSV import & export` to exchange transaction records. Use a JSON backup to preserve the complete ledger.
+
+The first launch of the redesign upgrades SQLite to schema version 6. Existing transactions start with an empty payee field. Make a backup before upgrading. Older builds do not preserve payee links when saving, so use a separate copy of the original database if you switch back.
 
 Back up the Docker volume manually:
 
@@ -172,8 +174,11 @@ npm run build
 - Store normalized finance records in SQLite with foreign keys, check constraints, indexes, and migrations
 - Track calculated account balances and total net worth
 - Add, edit, delete, duplicate, search, and filter transactions
+- Review entries one at a time and choose 10, 50, or 100 rows per page. Charts use all matching entries.
+- Assign payees to expenses and refunds individually, by page, or across all matches. Preview description changes before optionally removing a matching payee prefix.
+- Add, rename, search, and merge payees in Settings
 - Add income, expenses, refunds, adjustments, investment contributions, and transfers
-- Enter one-off income deposits with percentage or fixed allocations across accounts
+- Preview and save split deposits with fixed amounts or percentages across accounts
 - Track income source, deposit group metadata, source totals by date range, and all-time source totals
 - Keep transfers out of income, spending, and savings-rate calculations
 - Categorize and tag transactions
@@ -181,11 +186,12 @@ npm run build
 - Set monthly budgets and compare budgeted vs actual spending
 - Create recurring rules with fixed or percentage account allocations
 - Preserve recurring rule version snapshots when future rule amounts or allocations change
-- Preview upcoming recurring transactions and projected allocation totals
+- See active monthly expense rules, billing dates, and the combined total in Monthly Subscriptions
+- Explore projections in Trends and choose which categories appear in Monthly Category Comparison
 - Reconcile accounts by month
 - View dashboard cards, recent transactions, trend insights, net worth charts, cash flow charts, spending charts, and tax summaries
-- Export transactions to CSV, including income source and deposit group metadata
-- Import CSV files with column mapping, income source mapping, preview, and duplicate detection
+- Export transactions to CSV, including payee, income source and deposit group metadata
+- Import CSV files with column mapping for payees and income sources, preview, and duplicate detection
 - Export and restore complete JSON backups
 - Run locally through Docker Compose with persistent data volume
 
@@ -193,4 +199,4 @@ npm run build
 
 - CSV import handles common bank files, but unusual date formats or separate debit/credit columns may need manual column selection or future mapper presets.
 - Password protection and local encryption are represented as settings placeholders; encryption is not implemented yet.
-- Recurring previews do not automatically materialize future transactions. They are projected until manually entered or imported.
+- Recurring rules and Monthly Subscriptions are projections. Record actual transactions manually or import them from CSV.

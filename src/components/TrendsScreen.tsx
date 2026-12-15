@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Save } from "lucide-react";
+import { Save, X, ChevronDown, Search } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { MutateFinanceData } from "../api";
 import type { AppData } from "../shared/types";
 import {
   currency,
   dataHistoryMonths,
+  monthKey,
   monthlyCashFlow,
   monthlyAccountComparison,
   monthlyCategoryComparison,
@@ -14,7 +15,7 @@ import {
   spendingByCategory,
   taxRelevantTransactions
 } from "../shared/finance";
-import { EmptyState, Field, MetricCard, Panel } from "./Common";
+import { AsyncButton, EmptyState, Field, MetricCard, Panel } from "./Common";
 
 const fallbackCategoryColors = ["#22d3ee", "#f59e0b", "#f472b6", "#60a5fa", "#34d399", "#fb7185", "#a78bfa", "#2dd4bf"];
 const fallbackAccountColors = ["#60a5fa", "#34d399", "#f59e0b", "#f472b6", "#22d3ee", "#fb7185", "#a78bfa", "#2dd4bf"];
@@ -61,17 +62,24 @@ const readTrendsPreferences = (): TrendsPreferences => {
 };
 
 export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinanceData }) => {
+  const [categoryQuery, setCategoryQuery] = useState("");
+  const [categoryOpen, setCategoryOpen] = useState(false);
   const [initialPreferences] = useState(readTrendsPreferences);
   const [trendRange, setTrendRange] = useState<RangeSelection>(() => initialPreferences.trendRange ?? "12");
   const [comparisonRange, setComparisonRange] = useState<RangeSelection>(() => initialPreferences.comparisonRange ?? "12");
-  const [comparisonChartType, setComparisonChartType] = useState<ComparisonChartType>(() => initialPreferences.comparisonChartType ?? "bar");
+  const [comparisonChartType, setComparisonChartType] = useState<ComparisonChartType>(
+    () => initialPreferences.comparisonChartType ?? "bar"
+  );
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>(() => initialPreferences.selectedCategoryIds ?? []);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>(() => initialPreferences.selectedAccountIds ?? []);
-  const [categorySelectionInitialized, setCategorySelectionInitialized] = useState(() => Array.isArray(initialPreferences.selectedCategoryIds));
-  const [accountSelectionInitialized, setAccountSelectionInitialized] = useState(() => Array.isArray(initialPreferences.selectedAccountIds));
+  const [categorySelectionInitialized, setCategorySelectionInitialized] = useState(() =>
+    Array.isArray(initialPreferences.selectedCategoryIds)
+  );
+  const [accountSelectionInitialized, setAccountSelectionInitialized] = useState(() =>
+    Array.isArray(initialPreferences.selectedAccountIds)
+  );
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, string>>({});
-  const [savingMonth, setSavingMonth] = useState<string | null>(null);
-  const [period, setPeriod] = useState(() => initialPreferences.period ?? new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(() => initialPreferences.period ?? monthKey(new Date()));
   const historyMonths = useMemo(() => dataHistoryMonths(data), [data]);
   const trendMonths = trendRange === "all" ? historyMonths : Number(trendRange);
   const comparisonMonths = comparisonRange === "all" ? historyMonths : Number(comparisonRange);
@@ -88,7 +96,10 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
   const categoryColorById = useMemo(
     () =>
       new Map(
-        comparableCategories.map((category, index) => [category.id, category.color || fallbackCategoryColors[index % fallbackCategoryColors.length]])
+        comparableCategories.map((category, index) => [
+          category.id,
+          category.color || fallbackCategoryColors[index % fallbackCategoryColors.length]
+        ])
       ),
     [comparableCategories]
   );
@@ -150,7 +161,10 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
     () => new Map((data.monthlyReviews ?? []).filter((review) => !review.deletedAt).map((review) => [review.month, review.notes])),
     [data.monthlyReviews]
   );
-  const taxTotal = taxRelevantTransactions(data, new Date(`${period}-01T00:00:00`).getFullYear()).reduce((sum, transaction) => sum + transaction.amount, 0);
+  const taxTotal = taxRelevantTransactions(data, new Date(`${period}-01T00:00:00`).getFullYear()).reduce(
+    (sum, transaction) => sum + transaction.amount,
+    0
+  );
   const projections = useMemo(() => {
     const totals = new Map<string, number>();
     for (const item of recurringPreview(data.recurringRules, 90)) {
@@ -196,7 +210,7 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
     setReviewDrafts((current) => {
       const next = { ...current };
       comparisonRows.forEach((row) => {
-        next[row.month] = reviewNotesByMonth.get(row.month) ?? "";
+        next[row.month] ??= reviewNotesByMonth.get(row.month) ?? "";
       });
       return next;
     });
@@ -238,17 +252,11 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
     );
   };
 
-  const saveMonthlyReview = async (month: string) => {
-    setSavingMonth(month);
-    try {
-      await mutate("/api/monthly-reviews", {
-        method: "POST",
-        body: JSON.stringify({ month, notes: reviewDrafts[month] ?? "" })
-      });
-    } finally {
-      setSavingMonth(null);
-    }
-  };
+  const saveMonthlyReview = (month: string) =>
+    mutate("/api/monthly-reviews", {
+      method: "POST",
+      body: JSON.stringify({ month, notes: reviewDrafts[month] ?? "" })
+    });
 
   return (
     <div className="screen-stack">
@@ -298,17 +306,87 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
         }
       >
         <div className="monthly-comparison-layout">
-          <div className="monthly-category-selector" aria-label="Comparison categories">
-            {comparableCategories.map((category) => {
-              const selected = selectedCategoryIds.includes(category.id);
-              return (
-                <label className={`monthly-category-toggle ${selected ? "active" : ""}`} key={category.id}>
-                  <input type="checkbox" checked={selected} onChange={() => toggleComparisonCategory(category.id)} />
-                  <span className="legend-swatch" style={{ background: categoryColorById.get(category.id) }} />
-                  <span>{category.name}</span>
-                </label>
-              );
-            })}
+          <div className="category-tools">
+            <div
+              className="category-picker"
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) setCategoryOpen(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setCategoryOpen(false);
+                  e.currentTarget.querySelector("button")?.focus();
+                }
+              }}
+            >
+              <button
+                className="button"
+                aria-expanded={categoryOpen}
+                onClick={() => {
+                  setCategoryQuery("");
+                  setCategoryOpen(!categoryOpen);
+                }}
+              >
+                Categories ({selectedCategoryIds.length}) <ChevronDown size={16} />
+              </button>
+              {categoryOpen && (
+                <div
+                  className="popover category-menu"
+                  onMouseDown={(e) => {
+                    if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+                  }}
+                >
+                  <label className="search-field">
+                    <Search size={17} />
+                    <input
+                      autoFocus
+                      aria-label="Search categories"
+                      placeholder="Search categories"
+                      value={categoryQuery}
+                      onChange={(e) => setCategoryQuery(e.target.value)}
+                    />
+                  </label>
+                  <div className="button-row">
+                    <button className="text-btn" onClick={() => setSelectedCategoryIds(comparableCategories.map((c) => c.id))}>
+                      Select all
+                    </button>
+                    <button className="text-btn" onClick={() => setSelectedCategoryIds([])}>
+                      Clear selection
+                    </button>
+                  </div>
+                  <div className="category-options">
+                    {comparableCategories
+                      .filter((c) => c.name.toLowerCase().includes(categoryQuery.trim().toLowerCase()))
+                      .map((c) => (
+                        <label className={"check-row" + (selectedCategoryIds.includes(c.id) ? " highlight" : "")} key={c.id}>
+                          <input
+                            type="checkbox"
+                            checked={selectedCategoryIds.includes(c.id)}
+                            onChange={() => toggleComparisonCategory(c.id)}
+                          />
+                          <span className="swatch" style={{ background: categoryColorById.get(c.id) }} />
+                          {c.name}
+                        </label>
+                      ))}
+                  </div>
+                  <button className="button primary" onClick={() => setCategoryOpen(false)}>
+                    Done
+                  </button>
+                </div>
+              )}
+            </div>
+            {selectedCategoryIds.map((id) => (
+              <button
+                className="tag-chip"
+                key={id}
+                aria-label={"Remove " + categoryById.get(id)?.name}
+                onClick={() => toggleComparisonCategory(id)}
+              >
+                <span className="swatch" style={{ background: categoryColorById.get(id) }} />
+                {categoryById.get(id)?.name}
+                <X size={14} />
+              </button>
+            ))}
           </div>
 
           <div className="chart-box monthly-comparison-chart">
@@ -317,7 +395,14 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                 {comparisonChartType === "bar" ? (
                   <BarChart data={comparisonChartRows} margin={{ top: 16, right: 24, left: 8, bottom: 8 }}>
                     <CartesianGrid stroke="#24303d" strokeDasharray="4 8" vertical={false} />
-                    <XAxis dataKey="compactLabel" stroke="#8ea3b8" tickLine={false} axisLine={{ stroke: "#334155" }} tickMargin={12} minTickGap={14} />
+                    <XAxis
+                      dataKey="compactLabel"
+                      stroke="#8ea3b8"
+                      tickLine={false}
+                      axisLine={{ stroke: "#334155" }}
+                      tickMargin={12}
+                      minTickGap={14}
+                    />
                     <YAxis
                       stroke="#8ea3b8"
                       tickLine={false}
@@ -344,7 +429,14 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                 ) : (
                   <LineChart data={comparisonChartRows} margin={{ top: 16, right: 24, left: 8, bottom: 8 }}>
                     <CartesianGrid stroke="#24303d" strokeDasharray="4 8" vertical={false} />
-                    <XAxis dataKey="compactLabel" stroke="#8ea3b8" tickLine={false} axisLine={{ stroke: "#334155" }} tickMargin={12} minTickGap={14} />
+                    <XAxis
+                      dataKey="compactLabel"
+                      stroke="#8ea3b8"
+                      tickLine={false}
+                      axisLine={{ stroke: "#334155" }}
+                      tickMargin={12}
+                      minTickGap={14}
+                    />
                     <YAxis
                       stroke="#8ea3b8"
                       tickLine={false}
@@ -374,7 +466,7 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                 )}
               </ResponsiveContainer>
             ) : (
-              <EmptyState title="No categories selected" detail="Select at least one category to compare monthly spending." />
+              <EmptyState title="No categories selected" detail="Choose categories from the dropdown to compare spending." />
             )}
           </div>
 
@@ -415,15 +507,14 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                           value={reviewDrafts[row.month] ?? reviewNotesByMonth.get(row.month) ?? ""}
                           onChange={(event) => setReviewDrafts((current) => ({ ...current, [row.month]: event.target.value }))}
                         />
-                        <button
+                        <AsyncButton
                           className="icon-button"
                           onClick={() => saveMonthlyReview(row.month)}
-                          disabled={savingMonth === row.month}
                           title={`Save note for ${row.label}`}
                           aria-label={`Save note for ${row.label}`}
                         >
                           <Save size={15} />
-                        </button>
+                        </AsyncButton>
                       </td>
                     </tr>
                   );
@@ -455,7 +546,14 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                 {comparisonChartType === "bar" ? (
                   <BarChart data={accountComparisonChartRows} margin={{ top: 16, right: 24, left: 8, bottom: 8 }}>
                     <CartesianGrid stroke="#24303d" strokeDasharray="4 8" vertical={false} />
-                    <XAxis dataKey="compactLabel" stroke="#8ea3b8" tickLine={false} axisLine={{ stroke: "#334155" }} tickMargin={12} minTickGap={14} />
+                    <XAxis
+                      dataKey="compactLabel"
+                      stroke="#8ea3b8"
+                      tickLine={false}
+                      axisLine={{ stroke: "#334155" }}
+                      tickMargin={12}
+                      minTickGap={14}
+                    />
                     <YAxis
                       stroke="#8ea3b8"
                       tickLine={false}
@@ -482,7 +580,14 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                 ) : (
                   <LineChart data={accountComparisonChartRows} margin={{ top: 16, right: 24, left: 8, bottom: 8 }}>
                     <CartesianGrid stroke="#24303d" strokeDasharray="4 8" vertical={false} />
-                    <XAxis dataKey="compactLabel" stroke="#8ea3b8" tickLine={false} axisLine={{ stroke: "#334155" }} tickMargin={12} minTickGap={14} />
+                    <XAxis
+                      dataKey="compactLabel"
+                      stroke="#8ea3b8"
+                      tickLine={false}
+                      axisLine={{ stroke: "#334155" }}
+                      tickMargin={12}
+                      minTickGap={14}
+                    />
                     <YAxis
                       stroke="#8ea3b8"
                       tickLine={false}
@@ -562,8 +667,8 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
               <AreaChart data={netWorth} margin={{ top: 14, right: 28, left: 10, bottom: 12 }}>
                 <defs>
                   <linearGradient id="netWorthFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#22d3ee" stopOpacity={0.42} />
-                    <stop offset="95%" stopColor="#22d3ee" stopOpacity={0.02} />
+                    <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.42} />
+                    <stop offset="95%" stopColor="var(--accent)" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid stroke="#24303d" strokeDasharray="4 8" vertical={false} />
@@ -576,8 +681,19 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                   width={68}
                   tickFormatter={(value) => `$${Math.round(Number(value) / 1000)}k`}
                 />
-                <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
-                <Area type="monotone" dataKey="netWorth" stroke="#22d3ee" fill="url(#netWorthFill)" strokeWidth={3} dot={false} activeDot={{ r: 5 }} />
+                <Tooltip
+                  formatter={(value) => currency(Number(value))}
+                  contentStyle={{ background: "#0c1118", border: "1px solid #263447" }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="netWorth"
+                  stroke="var(--accent)"
+                  fill="url(#netWorthFill)"
+                  strokeWidth={3}
+                  dot={false}
+                  activeDot={{ r: 5 }}
+                />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -590,7 +706,10 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                 <CartesianGrid stroke="#24303d" />
                 <XAxis dataKey="month" stroke="#8ea3b8" />
                 <YAxis stroke="#8ea3b8" />
-                <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                <Tooltip
+                  formatter={(value) => currency(Number(value))}
+                  contentStyle={{ background: "#0c1118", border: "1px solid #263447" }}
+                />
                 <Bar dataKey="income" fill="#34d399" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="spending" fill="#f59e0b" radius={[4, 4, 0, 0]} />
               </BarChart>
@@ -605,14 +724,17 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                 <CartesianGrid stroke="#24303d" />
                 <XAxis dataKey="month" stroke="#8ea3b8" />
                 <YAxis stroke="#8ea3b8" />
-                <Tooltip formatter={(value) => `${Number(value).toFixed(1)}%`} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                <Tooltip
+                  formatter={(value) => `${Number(value).toFixed(1)}%`}
+                  contentStyle={{ background: "#0c1118", border: "1px solid #263447" }}
+                />
                 <Line dataKey="savingsRate" stroke="#f472b6" strokeWidth={3} />
               </LineChart>
             </ResponsiveContainer>
           </div>
         </Panel>
 
-        <Panel title="Spending By Category" className="trends-category-panel">
+        <Panel title="Spending by Category" className="trends-category-panel">
           <div className="table-wrap trends-category-table-wrap">
             <table className="trends-category-table">
               <colgroup>
@@ -638,7 +760,10 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                 <CartesianGrid stroke="#24303d" />
                 <XAxis dataKey="account" stroke="#8ea3b8" />
                 <YAxis stroke="#8ea3b8" />
-                <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                <Tooltip
+                  formatter={(value) => currency(Number(value))}
+                  contentStyle={{ background: "#0c1118", border: "1px solid #263447" }}
+                />
                 <Bar dataKey="amount" fill="#60a5fa" radius={[4, 4, 0, 0]} barSize={48} />
               </BarChart>
             </ResponsiveContainer>

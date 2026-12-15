@@ -1,10 +1,12 @@
+import { Engraving } from "./Visuals";
+import { CheckCircle2, Info } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Copy, Pencil, Plus, PlusCircle, Save, Trash2 } from "lucide-react";
 import type { MutateFinanceData } from "../api";
 import type { AllocationType, AppData, Category, Transaction } from "../shared/types";
 import { calculateSplitAllocations, currency, monthKey, todayIso } from "../shared/finance";
-import { EmptyState, Field, MetricCard, Modal, Panel, StatusPill } from "./Common";
+import { AsyncButton, EmptyState, Field, MetricCard, Modal, Panel, StatusPill } from "./Common";
 
 type AllocationDraft = {
   id: string;
@@ -45,11 +47,14 @@ type DepositEvent = {
 
 const chartColors = ["#22d3ee", "#34d399", "#f59e0b", "#f472b6", "#60a5fa", "#a78bfa", "#fb7185", "#2dd4bf"];
 const chartColor = (index: number) => chartColors[index % chartColors.length];
+const splitColor = (i: number) => (i === 0 ? "var(--accent)" : ["#c5a1fa", "#79bcff", "#fbbf69", "#fb91bc", "#6dd4b1"][(i - 1) % 5]);
 const sourceName = (transaction: Transaction) => transaction.incomeSource?.trim() || "Unspecified";
 const currentMonthStart = () => `${monthKey(new Date())}-01`;
 const timestampValue = (value?: string) => (value ? new Date(value).getTime() || 0 : 0);
 const newestCategory = (categories: Category[]) =>
-  [...categories].sort((a, b) => timestampValue(b.createdAt || b.updatedAt) - timestampValue(a.createdAt || a.updatedAt) || a.name.localeCompare(b.name))[0];
+  [...categories].sort(
+    (a, b) => timestampValue(b.createdAt || b.updatedAt) - timestampValue(a.createdAt || a.updatedAt) || a.name.localeCompare(b.name)
+  )[0];
 
 const defaultDepositCategoryId = (categories: Category[]) => {
   const activeCategories = categories.filter((category) => !category.archived);
@@ -76,7 +81,8 @@ const blankDeposit = (data: AppData): DepositDraft => ({
   ]
 });
 
-const sumTransactions = (transactions: Transaction[]) => Number(transactions.reduce((sum, transaction) => sum + transaction.amount, 0).toFixed(2));
+const sumTransactions = (transactions: Transaction[]) =>
+  Number(transactions.reduce((sum, transaction) => sum + transaction.amount, 0).toFixed(2));
 
 const inDateRange = (transaction: Transaction, startDate: string, endDate: string) =>
   (!startDate || transaction.date >= startDate) && (!endDate || transaction.date <= endDate);
@@ -92,7 +98,9 @@ const groupDeposits = (transactions: Transaction[], data: AppData): DepositEvent
     .map(([id, groupTransactions]) => {
       const sorted = [...groupTransactions].sort((a, b) => a.accountId.localeCompare(b.accountId));
       const first = sorted[0];
-      const accountNames = sorted.map((transaction) => data.accounts.find((account) => account.id === transaction.accountId)?.name ?? "Unknown");
+      const accountNames = sorted.map(
+        (transaction) => data.accounts.find((account) => account.id === transaction.accountId)?.name ?? "Unknown"
+      );
       return {
         id,
         date: first.date,
@@ -112,13 +120,19 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
   const [draft, setDraft] = useState<DepositDraft>(() => blankDeposit(data));
   const [sourceEntryMode, setSourceEntryMode] = useState<"existing" | "new">("new");
   const [editingDepositId, setEditingDepositId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
 
   const incomeTransactions = useMemo(() => data.transactions.filter((transaction) => transaction.type === "income"), [data.transactions]);
   const categoryOptions = useMemo(() => data.categories.filter((category) => !category.archived), [data.categories]);
   const sourceOptions = useMemo(
     () =>
-      Array.from(new Set(incomeTransactions.map((transaction) => transaction.incomeSource?.trim()).filter((source): source is string => Boolean(source)))).sort(),
+      Array.from(
+        new Set(
+          incomeTransactions.map((transaction) => transaction.incomeSource?.trim()).filter((source): source is string => Boolean(source))
+        )
+      ).sort(),
     [incomeTransactions]
   );
   const periodTransactions = useMemo(
@@ -153,7 +167,10 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
   }, [incomeTransactions, periodTransactions]);
 
   const depositEvents = useMemo(() => groupDeposits(periodTransactions, data), [data, periodTransactions]);
-  const allocationPreview = useMemo(() => calculateSplitAllocations(draft.totalAmount, draft.allocations), [draft.allocations, draft.totalAmount]);
+  const allocationPreview = useMemo(
+    () => calculateSplitAllocations(draft.totalAmount, draft.allocations),
+    [draft.allocations, draft.totalAmount]
+  );
   const selectedAccountIds = draft.allocations.map((allocation) => allocation.destinationAccountId).filter(Boolean);
   const hasDuplicateAccounts = new Set(selectedAccountIds).size !== selectedAccountIds.length;
   const periodTotal = sumTransactions(periodTransactions);
@@ -211,6 +228,7 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
   };
 
   const closeModal = () => {
+    setSaveError("");
     setModalOpen(false);
     setEditingDepositId(null);
     resetDraft();
@@ -218,7 +236,7 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
 
   const switchSourceEntryMode = (mode: "existing" | "new") => {
     setSourceEntryMode(mode);
-    setDraft({ ...draft, incomeSource: mode === "existing" ? sourceOptions[0] ?? "" : "" });
+    setDraft({ ...draft, incomeSource: mode === "existing" ? (sourceOptions[0] ?? "") : "" });
   };
 
   const addAllocation = () => {
@@ -254,20 +272,27 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
   };
 
   const saveDeposit = async () => {
-    await mutate(editingDepositId ? `/api/deposits/${editingDepositId}` : "/api/deposits/split", {
-      method: editingDepositId ? "PUT" : "POST",
-      body: JSON.stringify({
-        ...draft,
-        totalAmount: Number(draft.totalAmount),
-        categoryId: draft.categoryId || undefined,
-        allocations: draft.allocations.map((allocation) => ({
-          destinationAccountId: allocation.destinationAccountId,
-          allocationType: allocation.allocationType,
-          allocationValue: Number(allocation.allocationValue)
-        }))
-      })
-    });
-    closeModal();
+    setSaving(true);
+    try {
+      await mutate(editingDepositId ? `/api/deposits/${editingDepositId}` : "/api/deposits/split", {
+        method: editingDepositId ? "PUT" : "POST",
+        body: JSON.stringify({
+          ...draft,
+          totalAmount: Number(draft.totalAmount),
+          categoryId: draft.categoryId || undefined,
+          allocations: draft.allocations.map((allocation) => ({
+            destinationAccountId: allocation.destinationAccountId,
+            allocationType: allocation.allocationType,
+            allocationValue: Number(allocation.allocationValue)
+          }))
+        })
+      });
+      closeModal();
+    } catch (e) {
+      setSaveError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const saveDisabled =
@@ -282,8 +307,18 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
       <div className="metric-grid">
         <MetricCard label="Range Income" value={periodTotal} detail={`${periodTransactions.length} income rows`} tone="green" />
         <MetricCard label="All-Time Income" value={historyTotal} detail={`${incomeTransactions.length} income rows`} tone="teal" />
-        <MetricCard label="Income Sources" value={String(sourceTotals.length)} detail={topSource ? `${topSource.source}: ${currency(topSource.historyTotal)}` : "No source data"} tone="blue" />
-        <MetricCard label="Deposit Events" value={String(depositEvents.length)} detail={`${startDate || "Start"} to ${endDate || "End"}`} tone="amber" />
+        <MetricCard
+          label="Income Sources"
+          value={String(sourceTotals.length)}
+          detail={topSource ? `${topSource.source}: ${currency(topSource.historyTotal)}` : "No source data"}
+          tone="blue"
+        />
+        <MetricCard
+          label="Deposit Events"
+          value={String(depositEvents.length)}
+          detail={`${startDate || "Start"} to ${endDate || "End"}`}
+          tone="amber"
+        />
       </div>
 
       <Panel
@@ -315,7 +350,10 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
                   <CartesianGrid stroke="#24303d" />
                   <XAxis type="number" stroke="#8ea3b8" tickFormatter={(value) => currency(Number(value)).replace(".00", "")} />
                   <YAxis type="category" dataKey="source" stroke="#8ea3b8" width={150} />
-                  <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                  <Tooltip
+                    formatter={(value) => currency(Number(value))}
+                    contentStyle={{ background: "#0c1118", border: "1px solid #263447" }}
+                  />
                   <Bar dataKey="periodTotal" name="Range Income" radius={[0, 4, 4, 0]}>
                     {chartRows.map((row, index) => (
                       <Cell key={row.source} fill={chartColor(index)} />
@@ -338,7 +376,10 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
                         <Cell key={row.source} fill={chartColor(index)} />
                       ))}
                     </Pie>
-                    <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
+                    <Tooltip
+                      formatter={(value) => currency(Number(value))}
+                      contentStyle={{ background: "#0c1118", border: "1px solid #263447" }}
+                    />
                   </PieChart>
                 </ResponsiveContainer>
               ) : (
@@ -377,7 +418,7 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
       <Panel title="Deposit History" action={<StatusPill tone="info">{depositEvents.length} events</StatusPill>}>
         {depositEvents.length ? (
           <div className="table-wrap deposits-history-table-wrap">
-            <table className="deposits-history-table">
+            <table data-responsive="true" className="deposits-history-table">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -391,18 +432,26 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
               <tbody>
                 {depositEvents.map((event) => (
                   <tr key={event.id}>
-                    <td>{event.date}</td>
-                    <td>
+                    <td data-label="Date">{event.date}</td>
+                    <td data-label="Source">
                       <strong>{event.source}</strong>
                       {event.transactions.length > 1 && <span className="muted">{event.transactions.length} split rows</span>}
                     </td>
-                    <td>{event.accountNames.join(", ")}</td>
-                    <td>{event.notes}</td>
-                    <td className="numeric">{currency(event.total)}</td>
+                    <td data-label="Accounts">{event.accountNames.join(", ")}</td>
+                    <td data-label="Notes">{event.notes}</td>
+                    <td data-label="Amount" className="numeric">
+                      {currency(event.total)}
+                    </td>
                     <td className="actions-cell deposits-actions-cell">
-                      <button className="icon-button" onClick={() => duplicateDeposit(event)} title="Duplicate deposit" aria-label={`Duplicate ${event.source} deposit`} type="button">
+                      <AsyncButton
+                        className="icon-button"
+                        onClick={() => duplicateDeposit(event)}
+                        title="Duplicate deposit"
+                        aria-label={`Duplicate ${event.source} deposit`}
+                        type="button"
+                      >
                         <Copy size={15} />
-                      </button>
+                      </AsyncButton>
                       <button className="button small ghost" onClick={() => openEditDeposit(event)} title="Edit deposit" type="button">
                         <Pencil size={15} />
                         Edit Deposit
@@ -420,129 +469,227 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
 
       {modalOpen && (
         <Modal
-          title={editingDepositId ? "Edit Deposit" : "Add Deposit"}
-          onClose={closeModal}
+          size="wide"
+          title={editingDepositId ? "Edit deposit" : "New deposit"}
+          onClose={() => !saving && closeModal()}
           footer={
             <>
-              <button className="button ghost" onClick={closeModal} type="button">
+              <button className="button ghost" disabled={saving} onClick={closeModal} type="button">
                 Cancel
               </button>
-              <button className="button primary" onClick={saveDeposit} disabled={saveDisabled} type="button">
+              <button className="button primary" onClick={saveDeposit} disabled={saving || saveDisabled} type="button">
                 <Save size={16} />
-                {editingDepositId ? "Save Deposit" : "Add Deposit"}
+                Save deposit
               </button>
             </>
           }
         >
-          <div className="form-grid deposits-modal-form">
-            <Field label="Date">
-              <input type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} />
-            </Field>
-            {sourceOptions.length > 0 && (
-              <div className="segmented deposits-source-mode">
-                <button className={sourceEntryMode === "existing" ? "active" : ""} onClick={() => switchSourceEntryMode("existing")} type="button">
-                  Existing
-                </button>
-                <button className={sourceEntryMode === "new" ? "active" : ""} onClick={() => switchSourceEntryMode("new")} type="button">
-                  New Source
-                </button>
+          {saveError && <p role="alert">{saveError}</p>}
+          <div className="deposit-editor">
+            <div>
+              <h3>Deposit details</h3>
+              <div className="form-grid deposits-modal-form">
+                <Field label="Date">
+                  <input type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} />
+                </Field>
+                {sourceOptions.length > 0 && (
+                  <div className="segmented deposits-source-mode">
+                    <button
+                      className={sourceEntryMode === "existing" ? "active" : ""}
+                      onClick={() => switchSourceEntryMode("existing")}
+                      type="button"
+                    >
+                      Existing
+                    </button>
+                    <button
+                      className={sourceEntryMode === "new" ? "active" : ""}
+                      onClick={() => switchSourceEntryMode("new")}
+                      type="button"
+                    >
+                      New Source
+                    </button>
+                  </div>
+                )}
+                <Field label="Income Source">
+                  {sourceEntryMode === "existing" && sourceOptions.length > 0 ? (
+                    <select value={draft.incomeSource} onChange={(event) => setDraft({ ...draft, incomeSource: event.target.value })}>
+                      {sourceOptions.map((source) => (
+                        <option value={source} key={source}>
+                          {source}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input value={draft.incomeSource} onChange={(event) => setDraft({ ...draft, incomeSource: event.target.value })} />
+                  )}
+                </Field>
+                <Field label="Total Amount">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={draft.totalAmount}
+                    onChange={(event) => setDraft({ ...draft, totalAmount: Number(event.target.value) })}
+                  />
+                </Field>
+                <Field label="Category">
+                  <select
+                    key={categoryOptions.map((category) => category.id).join("|")}
+                    value={draft.categoryId ?? ""}
+                    onChange={(event) => setDraft({ ...draft, categoryId: event.target.value || undefined })}
+                  >
+                    <option value="">Uncategorized</option>
+                    {categoryOptions.map((category) => (
+                      <option value={category.id} key={category.id}>
+                        {category.name} ({category.type})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
               </div>
-            )}
-            <Field label="Income Source">
-              {sourceEntryMode === "existing" && sourceOptions.length > 0 ? (
-                <select value={draft.incomeSource} onChange={(event) => setDraft({ ...draft, incomeSource: event.target.value })}>
-                  {sourceOptions.map((source) => (
-                    <option value={source} key={source}>
-                      {source}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input value={draft.incomeSource} onChange={(event) => setDraft({ ...draft, incomeSource: event.target.value })} />
-              )}
-            </Field>
-            <Field label="Total Amount">
-              <input type="number" step="0.01" min="0" value={draft.totalAmount} onChange={(event) => setDraft({ ...draft, totalAmount: Number(event.target.value) })} />
-            </Field>
-            <Field label="Category">
-              <select
-                key={categoryOptions.map((category) => category.id).join("|")}
-                value={draft.categoryId ?? ""}
-                onChange={(event) => setDraft({ ...draft, categoryId: event.target.value || undefined })}
-              >
-                <option value="">Uncategorized</option>
-                {categoryOptions.map((category) => (
-                  <option value={category.id} key={category.id}>
-                    {category.name} ({category.type})
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Tags">
-              <select multiple value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: Array.from(event.target.selectedOptions, (option) => option.value) })}>
-                {data.tags.map((tag) => (
-                  <option value={tag.id} key={tag.id}>
-                    {tag.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Notes">
-              <textarea rows={3} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
-            </Field>
-            <div className="check-grid deposits-check-grid">
-              <label className="check-row">
-                <input type="checkbox" checked={draft.taxRelevant} onChange={(event) => setDraft({ ...draft, taxRelevant: event.target.checked })} />
-                Tax relevant
-              </label>
-              <label className="check-row">
-                <input type="checkbox" checked={draft.reviewed} onChange={(event) => setDraft({ ...draft, reviewed: event.target.checked })} />
-                Reviewed
-              </label>
-              <label className="check-row">
-                <input type="checkbox" checked={draft.reconciled} onChange={(event) => setDraft({ ...draft, reconciled: event.target.checked })} />
-                Reconciled
-              </label>
-            </div>
-
-            <div className="allocation-box deposits-allocation-box">
-              <div className="subheader">
-                <strong>Allocations</strong>
-                <button className="button small" onClick={addAllocation} type="button">
-                  <Plus size={14} />
-                  Add
-                </button>
-              </div>
-              {draft.allocations.map((allocation) => {
-                const previewLine = allocationPreview.lines.find((line) => line.destinationAccountId === allocation.destinationAccountId);
-                return (
+              <details className="more-fields">
+                <summary>Notes, tags & tax details</summary>
+                <div className="form-grid">
+                  <Field label="Tags">
+                    <select
+                      multiple
+                      value={draft.tags}
+                      onChange={(event) => setDraft({ ...draft, tags: Array.from(event.target.selectedOptions, (option) => option.value) })}
+                    >
+                      {data.tags.map((tag) => (
+                        <option value={tag.id} key={tag.id}>
+                          {tag.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Notes">
+                    <textarea rows={3} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
+                  </Field>
+                  <div className="check-grid deposits-check-grid">
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={draft.taxRelevant}
+                        onChange={(event) => setDraft({ ...draft, taxRelevant: event.target.checked })}
+                      />
+                      Tax relevant
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={draft.reviewed}
+                        onChange={(event) => setDraft({ ...draft, reviewed: event.target.checked })}
+                      />
+                      Reviewed
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={draft.reconciled}
+                        onChange={(event) => setDraft({ ...draft, reconciled: event.target.checked })}
+                      />
+                      Reconciled
+                    </label>
+                  </div>
+                </div>
+              </details>
+              <div className="allocation-box deposits-allocation-box">
+                <div className="subheader">
+                  <h3>Split across accounts</h3>
+                  <button className="button small" onClick={addAllocation} type="button">
+                    <Plus size={14} />
+                    Add account
+                  </button>
+                </div>
+                {draft.allocations.map((allocation, i) => (
                   <div className="deposit-allocation-row" key={allocation.id}>
-                    <select value={allocation.destinationAccountId} onChange={(event) => updateAllocation(allocation.id, { destinationAccountId: event.target.value })}>
+                    <span className="swatch" style={{ background: splitColor(i) }} />
+                    <select
+                      aria-label={"Account " + (i + 1)}
+                      value={allocation.destinationAccountId}
+                      onChange={(e) => updateAllocation(allocation.id, { destinationAccountId: e.target.value })}
+                    >
                       {data.accounts.map((account) => (
                         <option value={account.id} key={account.id}>
                           {account.name}
                         </option>
                       ))}
                     </select>
-                    <select value={allocation.allocationType} onChange={(event) => updateAllocation(allocation.id, { allocationType: event.target.value as AllocationType })}>
-                      <option value="percentage">%</option>
-                      <option value="fixed">$</option>
-                    </select>
-                    <input type="number" step="0.01" value={allocation.allocationValue} onChange={(event) => updateAllocation(allocation.id, { allocationValue: Number(event.target.value) })} />
-                    <output>{currency(previewLine?.amount ?? 0)}</output>
-                    <button className="icon-button danger" onClick={() => removeAllocation(allocation.id)} title="Remove allocation" type="button">
-                      <Trash2 size={14} />
+                    <input
+                      aria-label={"Allocation " + (i + 1)}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={allocation.allocationValue || ""}
+                      placeholder="0"
+                      onChange={(e) => updateAllocation(allocation.id, { allocationValue: Number(e.target.value) })}
+                    />
+                    <div className="segmented">
+                      {(["percentage", "fixed"] as const).map((unit) => (
+                        <button
+                          type="button"
+                          key={unit}
+                          aria-pressed={allocation.allocationType === unit}
+                          className={allocation.allocationType === unit ? "active" : ""}
+                          onClick={() => updateAllocation(allocation.id, { allocationType: unit })}
+                        >
+                          {unit === "percentage" ? "%" : "$"}
+                        </button>
+                      ))}
+                    </div>
+                    <button className="icon-button" onClick={() => removeAllocation(allocation.id)} aria-label="Remove allocation">
+                      <Trash2 size={16} />
                     </button>
                   </div>
-                );
-              })}
-              <div className="deposit-allocation-summary">
-                <span>Allocated {currency(allocationPreview.totalAllocated)}</span>
-                <StatusPill tone={allocationPreview.isBalanced && !hasDuplicateAccounts ? "good" : "warn"}>
-                  {hasDuplicateAccounts ? "duplicate accounts" : allocationPreview.isBalanced ? "balanced" : `${currency(allocationPreview.remainder)} remaining`}
-                </StatusPill>
+                ))}
               </div>
             </div>
+            <aside className="deposit-preview">
+              <Engraving />
+              <h3>Deposit preview</h3>
+              <div className="display-amount">{currency(draft.totalAmount)}</div>
+              <div className="allocation-bar">
+                {allocationPreview.lines.map((line, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      flex: line.amount,
+                      background: splitColor(draft.allocations.findIndex((a) => a.destinationAccountId === line.destinationAccountId))
+                    }}
+                  />
+                ))}
+                {allocationPreview.remainder > 0 && <div style={{ flex: allocationPreview.remainder }} />}
+              </div>
+              {draft.allocations.map((allocation, i) => (
+                <div className="summary-row" key={allocation.id}>
+                  <span className="swatch" style={{ background: splitColor(i) }} />
+                  <span>{data.accounts.find((a) => a.id === allocation.destinationAccountId)?.name ?? "Select account"}</span>
+                  <strong>
+                    {currency(
+                      allocationPreview.lines.find((line) => line.destinationAccountId === allocation.destinationAccountId)?.amount ?? 0
+                    )}
+                  </strong>
+                </div>
+              ))}
+              <div className="summary-row" aria-live="polite">
+                {!saveDisabled && <CheckCircle2 className="accent" size={19} />}
+                <span>
+                  {hasDuplicateAccounts
+                    ? "Duplicate accounts"
+                    : allocationPreview.isBalanced
+                      ? "Fully allocated"
+                      : "Allocated " + currency(allocationPreview.totalAllocated)}
+                </span>
+                <strong>
+                  {currency(Math.abs(allocationPreview.remainder))}
+                  {allocationPreview.remainder < 0 ? " over" : " left"}
+                </strong>
+              </div>
+              <small>
+                <Info size={16} /> Records income only. No money is moved.
+              </small>
+            </aside>
           </div>
         </Modal>
       )}

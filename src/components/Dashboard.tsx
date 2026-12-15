@@ -1,257 +1,259 @@
-import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { ViewId } from "../App";
+import { useMemo } from "react";
+import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ArrowRight, ArrowUpRight, ListChecks } from "lucide-react";
+import type { LedgerMode, ViewId } from "../App";
 import type { AppData } from "../shared/types";
 import {
   budgetPerformance,
   currency,
   dashboardSummary,
-  monthKey,
   monthlySpending,
+  monthlySubscriptions,
   netWorthTimeline,
   nextTaxFilingDeadline,
-  recurringPreview
+  throughMonth
 } from "../shared/finance";
-import { Panel, MetricCard, StatusPill } from "./Common";
+import { describeEntry } from "../shared/payees";
+import { EmptyState, Panel } from "./Common";
+import { AccountIcon, Engraving, EntryIcon, shortDate, SignedAmount } from "./Visuals";
 
-const displayDate = (isoDate: string) =>
-  new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(`${isoDate}T00:00:00`));
-
-const isoDate = (date: Date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-
-const monthLabel = (date: Date) => new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric" }).format(date);
-
-const nextCalendarMonthWindow = () => {
-  const today = new Date();
-  const localToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const start = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-  const end = new Date(today.getFullYear(), today.getMonth() + 2, 0);
-  const horizonDays = Math.max(1, Math.ceil((end.getTime() - localToday.getTime()) / 86_400_000));
-
-  return {
-    start: isoDate(start),
-    end: isoDate(end),
-    label: monthLabel(start),
-    horizonDays
-  };
-};
-
-const recurringIsDeposit = (transactionType: string) => transactionType === "income" || transactionType === "refund";
-const signedRecurringAmount = (amount: number, isDeposit: boolean) => `${isDeposit ? "+" : "-"}${currency(Math.abs(amount))}`;
-
-const spendingMonthOverMonth = (data: AppData, currentPeriod: string) => {
-  const now = new Date();
-  const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const previousPeriod = monthKey(previousMonth);
-  const currentSpend = monthlySpending(data.transactions, currentPeriod);
-  const previousSpend = monthlySpending(data.transactions, previousPeriod);
-
-  if (previousSpend <= 0) {
-    return {
-      value: "No prior data",
-      detail: `Add ${monthLabel(previousMonth)} spending`,
-      tone: "blue" as const
-    };
-  }
-
-  const percentChange = ((currentSpend - previousSpend) / previousSpend) * 100;
-  const trendDirection = percentChange === 0 ? "Flat" : percentChange < 0 ? "Down" : "Up";
-
-  return {
-    value: `${percentChange > 0 ? "+" : ""}${percentChange.toFixed(1)}%`,
-    detail: `${trendDirection} vs ${monthLabel(previousMonth)}`,
-    tone: percentChange === 0 ? ("blue" as const) : percentChange < 0 ? ("green" as const) : ("red" as const)
-  };
-};
-
-export const Dashboard = ({ data, setView }: { data: AppData; setView: (view: ViewId) => void }) => {
-  const period = monthKey(new Date());
-  const summary = dashboardSummary(data, period);
-  const netWorth = netWorthTimeline(data, 8);
-  const spendingTrend = spendingMonthOverMonth(data, period);
+export function Dashboard({
+  data,
+  period,
+  navigate
+}: {
+  data: AppData;
+  period: string;
+  navigate: (view: ViewId, mode?: LedgerMode) => void;
+}) {
+  const history = useMemo(() => throughMonth(data, period), [data, period]);
+  const summary = useMemo(() => dashboardSummary(history, period), [history, period]);
+  const timeline = useMemo(() => netWorthTimeline(data, 6, new Date(period + "-01T00:00:00")), [data, period]);
+  const change = summary.netWorth - timeline[4].netWorth;
+  const previous = monthlySpending(data.transactions, timeline[4].month);
+  const spendingDelta = previous ? ((summary.monthlySpending - previous) / previous) * 100 : null;
   const budgets = budgetPerformance(data, period);
-  const budgetChartData = budgets.map((item) => ({
-    name: item.budget.scope === "account" ? `Account: ${item.account?.name ?? "Unknown"}` : item.category?.name ?? "Budget",
-    budget: item.budget.amount,
-    actual: item.actual
-  }));
-  const budgetChartHeight = Math.max(360, budgetChartData.length * 64 + 100);
-  const nextMonth = nextCalendarMonthWindow();
-  const upcoming = recurringPreview(data.recurringRules, nextMonth.horizonDays).filter((item) => item.date >= nextMonth.start && item.date <= nextMonth.end);
-  const recentTransactions = [...data.transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
-  const filingReminder = nextTaxFilingDeadline();
-  const reminderTiming = filingReminder.daysUntil === 0 ? "Due today" : `${filingReminder.daysUntil} days away`;
-
+  const { items, total } = monthlySubscriptions(data.recurringRules, period);
+  const deadline = nextTaxFilingDeadline();
+  const recent = history.transactions.slice(0, 7);
+  const entries = history.transactions.filter((t) => t.date.startsWith(period));
+  const unreviewed = entries.filter((t) => !t.reviewed).length;
+  const reviewLink = (
+    <button className="review-link" disabled={!unreviewed} onClick={() => navigate("transactions", "review")}>
+      <ListChecks size={21} />
+      {unreviewed
+        ? unreviewed + (unreviewed === 1 ? " entry" : " entries") + " to review"
+        : entries.length
+          ? "All entries reviewed"
+          : "No entries this month"}
+      {!!unreviewed && <ArrowRight size={18} />}
+    </button>
+  );
+  const accountName = (id?: string) => data.accounts.find((a) => a.id === id)?.name ?? "Unassigned";
   return (
-    <div className="screen-stack">
-      <div className="metric-grid">
-        <MetricCard label="Total net worth" value={summary.netWorth} detail={`${summary.balances.filter((item) => !item.archived).length} active accounts`} tone="teal" />
-        <MetricCard label="Recurring Monthly Income" value={summary.monthlyIncome} detail="Transfers excluded" tone="green" />
-        <MetricCard label="This Month's Spending" value={summary.monthlySpending} detail={`${summary.monthlyRefunds ? currency(summary.monthlyRefunds) : "$0.00"} refunds`} tone="amber" />
-        <MetricCard label="Spending MoM" value={spendingTrend.value} detail={spendingTrend.detail} tone={spendingTrend.tone} />
-        <MetricCard label="Savings rate" value={`${summary.savingsRate.toFixed(1)}%`} detail={`${summary.unreconciledAccounts} accounts need review`} tone="magenta" />
-        <MetricCard label="Tax filing deadline" value={displayDate(filingReminder.date)} detail={`${filingReminder.label} - ${reminderTiming}`} tone="blue" />
-      </div>
-
-      <div className="dashboard-grid">
-        <Panel title="Net Worth Over Time" className="span-2 dashboard-net-worth-panel">
-          <div className="chart-box dashboard-net-worth-chart">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={netWorth}>
-                <CartesianGrid stroke="#24303d" />
-                <XAxis dataKey="month" stroke="#8ea3b8" />
-                <YAxis stroke="#8ea3b8" tickFormatter={(value) => `$${Math.round(Number(value) / 1000)}k`} />
-                <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
-                <Line type="monotone" dataKey="netWorth" stroke="#22d3ee" strokeWidth={3} dot={{ r: 3 }} />
-              </LineChart>
-            </ResponsiveContainer>
+    <div className="overview">
+      <section className="hero">
+        <Engraving />
+        <span>Net worth</span>
+        <div className="display-amount">{currency(summary.netWorth)}</div>
+        <div className="change">
+          <strong className={change < 0 ? "negative" : "accent"}>
+            {change >= 0 ? "↗ +" : "↘ "}
+            {currency(change)}
+          </strong>
+          <span>this month</span>
+        </div>
+        <div className="hero-chart">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={timeline} margin={{ top: 10, left: 14, right: 15, bottom: 0 }}>
+              <defs>
+                <linearGradient id="worth-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--accent)" stopOpacity=".33" />
+                  <stop offset="100%" stopColor="var(--accent)" stopOpacity=".01" />
+                </linearGradient>
+              </defs>
+              <XAxis
+                dataKey="month"
+                tickLine={false}
+                axisLine={false}
+                stroke="#9fb4c9"
+                interval={0}
+                fontSize={12}
+                tickFormatter={(value) => new Date(value + "-01T00:00:00").toLocaleDateString("en-US", { month: "short" })}
+              />
+              <YAxis hide domain={["auto", "auto"]} />
+              <Tooltip formatter={(value) => [currency(Number(value)), "Net worth"]} />
+              <Area
+                dataKey="netWorth"
+                type="monotone"
+                stroke="var(--accent)"
+                strokeWidth={3}
+                fill="url(#worth-fill)"
+                isAnimationActive={false}
+                dot={({ cx, cy, index }) => (
+                  <circle key={index} cx={cx} cy={cy} r={index === 5 ? 5 : 0} fill="#fff" stroke="var(--accent)" strokeWidth="3" />
+                )}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+        <div className="cash-strip">
+          <div>
+            Income<strong>{currency(summary.monthlyIncome)}</strong>
           </div>
-        </Panel>
-
-        <Panel
-          title="Account Balances"
-          className="account-balances-panel dashboard-top-panel"
-          action={
-            <button className="button small" onClick={() => setView("accounts")}>
-              Manage
+          <div>
+            Spending<strong>{currency(summary.monthlySpending)}</strong>
+          </div>
+          <div>
+            Saved<strong>{currency(summary.monthlyIncome - summary.monthlySpending)}</strong>
+          </div>
+        </div>
+      </section>
+      <div className="mobile-review">{reviewLink}</div>
+      <Panel
+        title="Accounts"
+        className="overview-accounts"
+        action={
+          <button aria-label="Manage accounts" onClick={() => navigate("accounts")}>
+            <ArrowUpRight />
+          </button>
+        }
+      >
+        <div className="overview-list">
+          {summary.balances
+            .filter((a) => !a.archived)
+            .map((a) => (
+              <div className="summary-row" key={a.accountId}>
+                <AccountIcon type={a.type} />
+                <span>{a.accountName}</span>
+                <strong className="numeric">{currency(a.balance)}</strong>
+              </div>
+            ))}
+          {!summary.balances.some((a) => !a.archived) && (
+            <button className="text-btn" onClick={() => navigate("accounts")}>
+              Add your first account
             </button>
-          }
-        >
-          <div className="table-wrap dashboard-table-wrap">
-            <table className="dashboard-table account-balances-table">
-              <colgroup>
-                <col />
-                <col />
-                <col />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>Account</th>
-                  <th>Balance</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.balances.map((balance) => (
-                  <tr key={balance.accountId}>
-                    <td>
-                      <strong>{balance.accountName}</strong>
-                      <span className="muted">{balance.type}</span>
-                    </td>
-                    <td className="numeric">{currency(balance.balance)}</td>
-                    <td>{balance.archived ? <StatusPill>Archived</StatusPill> : <StatusPill tone="good">Active</StatusPill>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-
-        <Panel title="Budget vs. Actual" className="span-2 dashboard-budget-panel" action={<StatusPill tone="info">{period}</StatusPill>}>
-          <div className="chart-box budget-chart-box" style={{ minHeight: budgetChartHeight }}>
-            {budgetChartData.length ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={budgetChartData} layout="vertical" margin={{ top: 8, right: 24, bottom: 8, left: 12 }}>
-                  <CartesianGrid stroke="#24303d" />
-                  <XAxis type="number" stroke="#8ea3b8" tickFormatter={(value) => `$${Math.round(Number(value))}`} />
-                  <YAxis type="category" dataKey="name" stroke="#8ea3b8" width={132} />
-                  <Tooltip formatter={(value) => currency(Number(value))} contentStyle={{ background: "#0c1118", border: "1px solid #263447" }} />
-                  <Legend />
-                  <Bar dataKey="budget" name="Budget" fill="#334155" radius={[0, 4, 4, 0]} />
-                  <Bar dataKey="actual" name="Actual" fill="#f59e0b" radius={[0, 4, 4, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="empty-chart">No active budgets for {period}</div>
-            )}
-          </div>
-        </Panel>
-
-        <Panel
-          title="Recurring Preview"
-          className="recurring-preview-panel dashboard-recurring-panel"
-          action={
-            <div className="dashboard-panel-actions">
-              <StatusPill tone="info">{nextMonth.label}</StatusPill>
-              <button className="button small" onClick={() => setView("recurring")}>
-                Open
-              </button>
+          )}
+        </div>
+        {reviewLink}
+      </Panel>
+      <Panel
+        title="Recent transactions"
+        className="overview-entries"
+        action={
+          <button className="text-btn" onClick={() => navigate("transactions", "history")}>
+            View all <ArrowRight size={17} />
+          </button>
+        }
+      >
+        <div className="overview-list">
+          {recent.map((t) => {
+            const account = accountName(t.accountId);
+            const category = data.categories.find((c) => c.id === t.categoryId)?.name ?? "Uncategorized";
+            return (
+              <div className="summary-row" key={t.id}>
+                <EntryIcon data={data} entry={t} />
+                <div>
+                  <strong>{describeEntry(data, t)}</strong>
+                  {t.payeeId && t.notes && <small>{t.notes}</small>}
+                  <small>
+                    {shortDate(t.date)}
+                    {t.date.slice(0, 4) !== period.slice(0, 4) && ", " + t.date.slice(0, 4)}
+                    {account !== category && <span className="mobile-account"> · {account}</span>} · {category}
+                  </small>
+                </div>
+                <span className="entry-account">{account}</span>
+                <SignedAmount entry={t} />
+              </div>
+            );
+          })}
+          {!recent.length && (
+            <EmptyState title="No transactions through this month" detail="Record a transaction or select another month." />
+          )}
+        </div>
+      </Panel>
+      <Panel
+        title="Monthly Subscriptions"
+        className="subscriptions"
+        action={
+          <button aria-label="Manage subscriptions" onClick={() => navigate("recurring")}>
+            <ArrowUpRight />
+          </button>
+        }
+      >
+        <div className="overview-list">
+          {items.map(({ rule, date }) => (
+            <div key={rule.id} className="summary-row">
+              <span className="due">{shortDate(date)}</span>
+              <div>
+                {rule.name}
+                <small>{rule.allocationRules.length ? "Split across " + rule.allocationRules.length : accountName(rule.accountId)}</small>
+              </div>
+              <strong className="numeric">{currency(rule.amount)}</strong>
             </div>
-          }
-        >
-          <div className="list-stack dashboard-recurring-list">
-            {upcoming.length ? (
-              upcoming.map((item) => {
-                const account = data.accounts.find((candidate) => candidate.id === (item.destinationAccountId || item.accountId));
-                const isDeposit = recurringIsDeposit(item.transactionType);
-                const kind = isDeposit ? "Deposit" : "Withdrawal";
-                return (
-                  <div className={`ledger-row recurring-row ${isDeposit ? "recurring-deposit" : "recurring-withdrawal"}`} key={`${item.ruleId}-${item.date}-${item.amount}-${item.destinationAccountId || item.accountId}`}>
-                    <div>
-                      <div className="ledger-title-row">
-                        <strong>{item.ruleName}</strong>
-                        <span className="recurring-kind">{kind}</span>
-                      </div>
-                      <span>{item.date} - {account?.name ?? "Unassigned"}</span>
-                    </div>
-                    <strong className="recurring-amount">{signedRecurringAmount(item.amount, isDeposit)}</strong>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="empty-chart">No recurring items in {nextMonth.label}</div>
-            )}
+          ))}
+          {!items.length && <EmptyState title="No monthly subscriptions" detail="Monthly expense rules appear here." />}
+        </div>
+        <div className="summary-row subscription-total">
+          <span>
+            Monthly total<small>Projected only</small>
+          </span>
+          <strong>{currency(total)}</strong>
+        </div>
+      </Panel>
+      <Panel
+        title="Budget vs. actual"
+        action={
+          <button className="text-btn" onClick={() => navigate("budgets")}>
+            Budgets <ArrowRight size={16} />
+          </button>
+        }
+      >
+        {budgets.map((item) => (
+          <div className="budget-line" key={item.budget.id}>
+            <div>
+              {item.account?.name ?? item.category?.name ?? "Unassigned"}{" "}
+              <small>{item.budget.scope === "account" ? "Account" : "Category"}</small>
+            </div>
+            <span className={item.overBudget ? "negative" : ""}>
+              {currency(item.actual)} / {currency(item.budget.amount)}
+            </span>
+            <progress max="100" value={item.percentUsed} className={item.overBudget ? "over" : ""} />
           </div>
-        </Panel>
-
-        <Panel
-          title="Recent Transactions"
-          className="span-full"
-          action={
-            <button className="button small" onClick={() => setView("transactions")}>
-              Add
+        ))}
+        {!budgets.length && (
+          <button className="text-btn" onClick={() => navigate("budgets")}>
+            Set a budget for this month
+          </button>
+        )}
+      </Panel>
+      <Panel title="Monthly details">
+        <div className="summary-lines">
+          <div>
+            Savings rate<strong>{summary.savingsRate.toFixed(1)}%</strong>
+          </div>
+          <div>
+            Refunds<strong>{currency(summary.monthlyRefunds)}</strong>
+          </div>
+          <div>
+            Spending vs. last month<strong>{spendingDelta === null ? "No prior data" : spendingDelta.toFixed(1) + "%"}</strong>
+          </div>
+          <div>
+            Accounts to reconcile
+            <button className="text-btn" onClick={() => navigate("accounts")}>
+              {summary.unreconciledAccounts} <ArrowRight size={15} />
             </button>
-          }
-        >
-          <div className="table-wrap dashboard-table-wrap">
-            <table className="dashboard-table recent-transactions-table">
-              <colgroup>
-                <col />
-                <col />
-                <col />
-                <col />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>Transaction</th>
-                  <th>Account</th>
-                  <th>Category</th>
-                  <th>Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentTransactions.map((transaction) => {
-                  const account = data.accounts.find((candidate) => candidate.id === transaction.accountId);
-                  return (
-                    <tr key={transaction.id}>
-                      <td>
-                        <strong>{transaction.notes || transaction.type.replace("_", " ")}</strong>
-                        <span className="muted">{transaction.date} - {transaction.type.replace("_", " ")}</span>
-                      </td>
-                      <td>
-                        <strong>{account?.name ?? "Unassigned"}</strong>
-                        <span className="muted">{account?.type ?? "No account"}</span>
-                      </td>
-                      <td>{data.categories.find((category) => category.id === transaction.categoryId)?.name ?? "Uncategorized"}</td>
-                      <td className="numeric">{currency(transaction.amount)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
           </div>
-        </Panel>
-      </div>
+          <div>
+            <span>
+              Next tax deadline<small>{deadline.daysUntil} days away</small>
+            </span>
+            <button className="text-btn" onClick={() => navigate("tax")}>
+              {deadline.date}
+            </button>
+          </div>
+        </div>
+      </Panel>
     </div>
   );
-};
+}

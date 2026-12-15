@@ -19,7 +19,7 @@ export const monthKey = (date: string | Date) => {
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}`;
 };
 
-export const todayIso = () => new Date().toISOString().slice(0, 10);
+export const todayIso = () => localIsoDate(new Date());
 
 export const signedTransactionAmount = (transaction: Pick<Transaction, "type" | "amount">): number => {
   const amount = Math.abs(transaction.amount);
@@ -135,19 +135,31 @@ export const spendingByCategory = (data: AppData, period: string) => {
     .sort((a, b) => b.value - a.value);
 };
 
-export const netWorthTimeline = (data: AppData, months = 12) => {
-  const now = new Date();
+export const throughMonth = (data: AppData, period: string): AppData => ({
+  ...data,
+  transactions: data.transactions.filter(t => t.date.slice(0, 7) <= period),
+  transfers: data.transfers.filter(t => t.date.slice(0, 7) <= period)
+});
+
+export const monthlySubscriptions = (rules: RecurringRule[], period: string) => {
+  const [year, month] = period.split("-").map(Number);
+  const last = new Date(year, month, 0).getDate();
+  const items = rules
+    .filter(rule => rule.active && !rule.deletedAt && rule.frequency === "monthly" && rule.transactionType === "expense")
+    .map(rule => ({
+      rule, date: period + "-" + String(Math.min(last, Number(rule.startDate.slice(8, 10)))).padStart(2, "0")
+    }))
+    .filter(({rule, date}) => date >= rule.startDate && (!rule.endDate || date <= rule.endDate))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.rule.name.localeCompare(b.rule.name));
+  return {items, total: money(items.reduce((sum, {rule}) => sum + cents(rule.amount), 0))};
+};
+
+export const netWorthTimeline = (data: AppData, months = 12, now = new Date()) => {
   const points: { month: string; netWorth: number }[] = [];
   for (let index = months - 1; index >= 0; index -= 1) {
     const date = new Date(now.getFullYear(), now.getMonth() - index, 1);
     const period = monthKey(date);
-    const endOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).toISOString().slice(0, 10);
-    const scoped: AppData = {
-      ...data,
-      transactions: data.transactions.filter((transaction) => transaction.date <= endOfMonth),
-      transfers: data.transfers.filter((transfer) => transfer.date <= endOfMonth)
-    };
-    points.push({ month: period, netWorth: calculateNetWorth(scoped) });
+    points.push({ month: period, netWorth: calculateNetWorth(throughMonth(data, period)) });
   }
   return points;
 };

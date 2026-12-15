@@ -10,7 +10,9 @@ export const TaxScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinan
   const taxRows = useMemo(() => taxRelevantTransactions(data, year), [data, year]);
   const income = taxRows.filter((row) => row.type === "income").reduce((sum, row) => sum + row.amount, 0);
   const expenses = taxRows.filter((row) => row.type === "expense").reduce((sum, row) => sum + row.amount, 0);
-  const deductible = taxRows.filter((row) => row.type === "expense" || row.type === "investment_contribution").reduce((sum, row) => sum + row.amount, 0);
+  const deductible = taxRows
+    .filter((row) => row.type === "expense" || row.type === "investment_contribution")
+    .reduce((sum, row) => sum + row.amount, 0);
 
   const updateTransaction = async (transaction: Transaction, patch: Partial<Transaction>) => {
     await mutate(`/api/transactions/${transaction.id}`, { method: "PUT", body: JSON.stringify(patch) });
@@ -37,7 +39,7 @@ export const TaxScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinan
 
       <Panel title="Tax-Relevant Transactions">
         <div className="table-wrap">
-          <table>
+          <table data-responsive="true">
             <thead>
               <tr>
                 <th>Date</th>
@@ -52,21 +54,32 @@ export const TaxScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinan
             <tbody>
               {taxRows.map((transaction) => (
                 <tr key={transaction.id}>
-                  <td>{transaction.date}</td>
-                  <td>
+                  <td data-label="Date">{transaction.date}</td>
+                  <td data-label="Type">
                     <StatusPill tone={transaction.type === "income" ? "good" : "warn"}>{transaction.type.replace("_", " ")}</StatusPill>
                   </td>
-                  <td>
+                  <td data-label="Details">
+                    {transaction.payeeId && <strong>{data.payees.find((p) => p.id === transaction.payeeId)?.name} · </strong>}
                     <strong>{data.accounts.find((account) => account.id === transaction.accountId)?.name}</strong>
-                    <span className="muted">{transaction.tags.map((tagId) => data.tags.find((tag) => tag.id === tagId)?.name ?? tagId).join(", ") || "No tags"}</span>
+                    <span className="muted">
+                      {transaction.tags.map((tagId) => data.tags.find((tag) => tag.id === tagId)?.name ?? tagId).join(", ") || "No tags"}
+                    </span>
                   </td>
-                  <td>{data.categories.find((category) => category.id === transaction.categoryId)?.name ?? "Uncategorized"}</td>
-                  <td className="numeric">{currency(transaction.amount)}</td>
-                  <td>
+                  <td data-label="Category">
+                    {data.categories.find((category) => category.id === transaction.categoryId)?.name ?? "Uncategorized"}
+                  </td>
+                  <td data-label="Amount" className="numeric">
+                    {currency(transaction.amount)}
+                  </td>
+                  <td data-label="Description">
                     <input value={transaction.notes} onChange={(event) => updateTransaction(transaction, { notes: event.target.value })} />
                   </td>
                   <td className="actions-cell">
-                    <button className="icon-button" onClick={() => updateTransaction(transaction, { taxRelevant: !transaction.taxRelevant })} title="Toggle tax flag">
+                    <button
+                      className="icon-button"
+                      onClick={() => updateTransaction(transaction, { taxRelevant: !transaction.taxRelevant })}
+                      title="Toggle tax flag"
+                    >
                       <Save size={15} />
                     </button>
                   </td>
