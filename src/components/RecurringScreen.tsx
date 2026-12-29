@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pencil, Plus, PlusCircle, Save, Trash2 } from "lucide-react";
 import type { MutateFinanceData } from "../api";
+import { newAllocationId } from "../allocationId";
 import type { AllocationRule, AppData, Frequency, RecurringRule, TransactionType } from "../shared/types";
 import { currency, todayIso } from "../shared/finance";
 import { AsyncButton, ConfirmButton, EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
@@ -82,7 +83,7 @@ export const RecurringScreen = ({ data, mutate }: { data: AppData; mutate: Mutat
       allocationRules: [
         ...current.allocationRules,
         {
-          id: `local-${crypto.randomUUID()}`,
+          id: `local-${newAllocationId()}`,
           destinationAccountId: data.accounts[0]?.id ?? "",
           allocationType: "percentage",
           allocationValue: 0

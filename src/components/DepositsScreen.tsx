@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Copy, Pencil, Plus, PlusCircle, Save, Trash2 } from "lucide-react";
 import type { MutateFinanceData } from "../api";
+import { newAllocationId } from "../allocationId";
 import type { AllocationType, AppData, Category, Transaction } from "../shared/types";
 import { calculateSplitAllocations, currency, monthKey, todayIso } from "../shared/finance";
 import { AsyncButton, EmptyState, Field, MetricCard, Modal, Panel, StatusPill } from "./Common";
@@ -73,7 +74,7 @@ const blankDeposit = (data: AppData): DepositDraft => ({
   reconciled: false,
   allocations: [
     {
-      id: crypto.randomUUID(),
+      id: newAllocationId(),
       destinationAccountId: data.accounts.find((account) => !account.archived)?.id ?? data.accounts[0]?.id ?? "",
       allocationType: "percentage",
       allocationValue: 100
@@ -213,7 +214,7 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
       reviewed: event.transactions.every((transaction) => transaction.reviewed),
       reconciled: event.transactions.every((transaction) => transaction.reconciled),
       allocations: event.transactions.map((transaction) => ({
-        id: crypto.randomUUID(),
+        id: newAllocationId(),
         destinationAccountId: transaction.accountId,
         allocationType: "fixed",
         allocationValue: transaction.amount
@@ -247,7 +248,7 @@ export const DepositsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
       allocations: [
         ...draft.allocations,
         {
-          id: crypto.randomUUID(),
+          id: newAllocationId(),
           destinationAccountId: nextAccountId,
           allocationType: "percentage",
           allocationValue: 0
