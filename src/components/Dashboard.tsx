@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight, ListChecks } from "lucide-react";
 import type { LedgerMode, ViewId } from "../App";
 import type { AppData } from "../shared/types";
 import {
+  budgetForMonth,
   budgetPerformance,
   currency,
   dashboardSummary,
@@ -13,9 +14,8 @@ import {
   nextTaxFilingDeadline,
   throughMonth
 } from "../shared/finance";
-import { describeEntry } from "../shared/payees";
-import { EmptyState, Panel } from "./Common";
-import { AccountIcon, Engraving, EntryIcon, shortDate, SignedAmount } from "./Visuals";
+import { EmptyState, Panel, StatusPill } from "./Common";
+import { AccountIcon, Engraving, shortDate } from "./Visuals";
 
 export function Dashboard({
   data,
@@ -32,10 +32,10 @@ export function Dashboard({
   const change = summary.netWorth - timeline[4].netWorth;
   const previous = monthlySpending(data.transactions, timeline[4].month);
   const spendingDelta = previous ? ((summary.monthlySpending - previous) / previous) * 100 : null;
+  const { plan, assignment } = budgetForMonth(data, period);
   const budgets = budgetPerformance(data, period);
   const { items, total } = monthlySubscriptions(data.recurringRules, period);
   const deadline = nextTaxFilingDeadline();
-  const recent = history.transactions.slice(0, 7);
   const entries = history.transactions.filter((t) => t.date.startsWith(period));
   const unreviewed = entries.filter((t) => !t.reviewed).length;
   const reviewLink = (
@@ -109,7 +109,6 @@ export function Dashboard({
           </div>
         </div>
       </section>
-      <div className="mobile-review">{reviewLink}</div>
       <Panel
         title="Accounts"
         className="overview-accounts"
@@ -137,40 +136,42 @@ export function Dashboard({
         </div>
         {reviewLink}
       </Panel>
+      <div className="mobile-review">{reviewLink}</div>
       <Panel
-        title="Recent transactions"
-        className="overview-entries"
+        title="Budget vs. actual"
         action={
-          <button className="text-btn" onClick={() => navigate("transactions", "history")}>
-            View all <ArrowRight size={17} />
+          <button className="text-btn" onClick={() => navigate("budgets")}>
+            Budgets <ArrowRight size={16} />
           </button>
         }
       >
+        {plan && (
+          <div className="chip-grid overview-budget">
+            <strong>{plan.name}</strong>
+            <StatusPill tone={assignment?.kind === "override" ? "info" : "neutral"}>
+              {assignment?.kind === "override" ? "Monthly override" : "Default"}
+            </StatusPill>
+          </div>
+        )}
         <div className="overview-list">
-          {recent.map((t) => {
-            const account = accountName(t.accountId);
-            const category = data.categories.find((c) => c.id === t.categoryId)?.name ?? "Uncategorized";
-            return (
-              <div className="summary-row" key={t.id}>
-                <EntryIcon data={data} entry={t} />
-                <div>
-                  <strong>{describeEntry(data, t)}</strong>
-                  {t.payeeId && t.notes && <small>{t.notes}</small>}
-                  <small>
-                    {shortDate(t.date)}
-                    {t.date.slice(0, 4) !== period.slice(0, 4) && ", " + t.date.slice(0, 4)}
-                    {account !== category && <span className="mobile-account"> · {account}</span>} · {category}
-                  </small>
-                </div>
-                <span className="entry-account">{account}</span>
-                <SignedAmount entry={t} />
+          {budgets.map((item) => (
+            <div className="budget-line" key={item.budget.id}>
+              <div>
+                {item.account?.name ?? item.category?.name ?? "Unassigned"}{" "}
+                <small>{item.budget.scope === "account" ? "Account" : "Category"}</small>
               </div>
-            );
-          })}
-          {!recent.length && (
-            <EmptyState title="No transactions through this month" detail="Record a transaction or select another month." />
-          )}
+              <span className={item.overBudget ? "negative" : ""}>
+                {currency(item.actual)} / {currency(item.budget.amount)}
+              </span>
+              <progress aria-label={item.account?.name ?? item.category?.name} max="100" value={item.overBudget ? 100 : item.percentUsed} className={item.overBudget ? "over" : ""} />
+            </div>
+          ))}
         </div>
+        {!budgets.length && (
+          <button className="text-btn" onClick={() => navigate("budgets")}>
+            {plan ? "Manage spending limits" : "Set a budget for this month"}
+          </button>
+        )}
       </Panel>
       <Panel
         title="Monthly Subscriptions"
@@ -201,33 +202,7 @@ export function Dashboard({
           <strong>{currency(total)}</strong>
         </div>
       </Panel>
-      <Panel
-        title="Budget vs. actual"
-        action={
-          <button className="text-btn" onClick={() => navigate("budgets")}>
-            Budgets <ArrowRight size={16} />
-          </button>
-        }
-      >
-        {budgets.map((item) => (
-          <div className="budget-line" key={item.budget.id}>
-            <div>
-              {item.account?.name ?? item.category?.name ?? "Unassigned"}{" "}
-              <small>{item.budget.scope === "account" ? "Account" : "Category"}</small>
-            </div>
-            <span className={item.overBudget ? "negative" : ""}>
-              {currency(item.actual)} / {currency(item.budget.amount)}
-            </span>
-            <progress max="100" value={item.percentUsed} className={item.overBudget ? "over" : ""} />
-          </div>
-        ))}
-        {!budgets.length && (
-          <button className="text-btn" onClick={() => navigate("budgets")}>
-            Set a budget for this month
-          </button>
-        )}
-      </Panel>
-      <Panel title="Monthly details">
+      <Panel title="Monthly details" className="span-full">
         <div className="summary-lines">
           <div>
             Savings rate<strong>{summary.savingsRate.toFixed(1)}%</strong>

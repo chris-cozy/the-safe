@@ -70,7 +70,6 @@ const chartColors = ["#22d3ee", "#34d399", "#f59e0b", "#f472b6", "#60a5fa", "#a7
 const chartColor = (index: number) => chartColors[index % chartColors.length];
 
 const currentPeriod = () => monthKey(new Date());
-const dateForPeriod = (period: string) => (period === currentPeriod() ? todayIso() : `${period}-01`);
 const defaultDateRange = (): DateRange => ({ start: `${currentPeriod()}-01`, end: todayIso() });
 
 const normalizedDateRange = ({ start, end }: DateRange): DateRange => {
@@ -145,17 +144,6 @@ export function TransactionsScreen({
   const dateScopeLabel =
     dateScopeMode === "month" ? formatPeriod(period) : dateScopeMode === "range" ? formatDateRange(dateRange) : "All history";
   const selectedAccount = data.accounts.find((account) => account.id === filters.accountId);
-
-  const dateForCurrentScope = () => {
-    const today = todayIso();
-    if (dateScopeMode === "month") return dateForPeriod(period);
-    if (dateScopeMode === "range") {
-      const { start, end } = normalizedDateRange(dateRange);
-      if (end && today > end) return end;
-      if (start && today < start) return start;
-    }
-    return today;
-  };
 
   const filterRows = useCallback(
     (data: AppData): LedgerRow[] => {
@@ -328,12 +316,19 @@ export function TransactionsScreen({
             {dateScopeLabel}
           </button>
         )}
-        <button className="button primary global-add" onClick={() => onAddChange(true)}>
+        <button
+          className="button primary global-add"
+          aria-expanded={add}
+          onClick={() => {
+            setSelected("");
+            onAddChange(true);
+          }}
+        >
           <Plus size={19} />
           Add entry
         </button>
       </div>
-      <div className={"ledger-layout" + (active && inline ? " with-editor" : "")}>
+      <div className={"ledger-layout" + ((active || add) && inline ? " with-editor" : "")}>
         <div className="ledger">
           <div id="ledger-tools" className="ledger-tools">
             <label className="search-field">
@@ -554,7 +549,14 @@ export function TransactionsScreen({
                     onChange={(e) => toggle([row.id], e.target.checked)}
                   />
                 )}
-                <button className="ledger-entry" aria-pressed={selected === keyOf(row)} onClick={() => setSelected(keyOf(row))}>
+                <button
+                  className="ledger-entry"
+                  aria-pressed={!add && selected === keyOf(row)}
+                  onClick={() => {
+                    onAddChange(false);
+                    setSelected(keyOf(row));
+                  }}
+                >
                   <span className="ledger-name">
                     <EntryIcon entry={tx} data={data} />
                     <span>
@@ -611,7 +613,17 @@ export function TransactionsScreen({
             </div>
           </div>
         </div>
-        {active && (
+        {add ? (
+          <EntryForm
+            key="new"
+            data={data}
+            mutate={mutate}
+            inline={inline}
+            onClose={() => onAddChange(false)}
+            accountId={filters.accountId || undefined}
+            categoryId={filters.categoryId || undefined}
+          />
+        ) : active && (
           <EntryForm
             key={selected}
             data={data}
@@ -623,16 +635,6 @@ export function TransactionsScreen({
           />
         )}
       </div>
-      {add && (
-        <EntryForm
-          data={data}
-          mutate={mutate}
-          onClose={() => onAddChange(false)}
-          date={dateForCurrentScope()}
-          accountId={filters.accountId || undefined}
-          categoryId={filters.categoryId || undefined}
-        />
-      )}
       {assign && (
         <AssignPayee
           rows={selectedRows}

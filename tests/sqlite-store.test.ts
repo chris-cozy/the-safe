@@ -198,13 +198,14 @@ describe("SQLite local store", () => {
   it("persists account-scoped budgets and rejects duplicate active account budgets", async () => {
     const { store } = await import("../server/store");
     const accountId = store.get().accounts[0].id;
+    const planId = store.get().budgetPlans![0].id;
 
     store.update((draft) => {
       draft.budgets.push({
         id: "budget-account",
         scope: "account",
         accountId,
-        period: "2026-06",
+        planId,
         amount: 500,
         notes: "Whole account budget",
         active: true,
@@ -223,7 +224,7 @@ describe("SQLite local store", () => {
           id: "budget-account-duplicate",
           scope: "account",
           accountId,
-          period: "2026-06",
+          planId,
           amount: 300,
           notes: "",
           active: true,
@@ -231,12 +232,14 @@ describe("SQLite local store", () => {
           updatedAt: "2026-06-24T00:00:00.000Z"
         });
       })
-    ).toThrow(/already has a budget for 2026-06/);
+    ).toThrow(/already has a limit/);
   });
 
   it("restores legacy category budgets without an explicit scope", async () => {
     const { store } = await import("../server/store");
     const backup = store.get({ includeDeleted: true }) as Partial<AppData>;
+    delete backup.budgetPlans;
+    delete backup.budgetAssignments;
     backup.budgets = [
       {
         id: "legacy-budget",
@@ -250,7 +253,82 @@ describe("SQLite local store", () => {
 
     const restored = store.replace(backup as AppData);
 
-    expect(restored.budgets[0]).toMatchObject({ id: "legacy-budget", scope: "category", categoryId: backup.categories?.[0]?.id });
+    const planId = restored.budgetPlans![0].id;
+    expect(restored.budgets[0]).toMatchObject({ id: "legacy-budget", scope: "category", categoryId: backup.categories?.[0]?.id, planId });
+    expect(restored.budgetAssignments).toEqual([{ kind: "override", period: "2026-06", planId }]);
+  });
+
+  it("upgrades version 6 monthly limits without extending them or reviving deleted entries", async () => {
+    const { store, LocalStore } = await import("../server/store");
+    const before = store.get();
+    const db = new Database(dbPath);
+    db.exec(`
+      DROP TABLE budgets;
+      DROP TABLE budget_assignments;
+      DROP TABLE budget_plans;
+      CREATE TABLE budgets (
+        id TEXT PRIMARY KEY, scope TEXT, category_id TEXT, account_id TEXT, period TEXT,
+        amount_cents INTEGER, notes TEXT, active INTEGER, created_at TEXT, updated_at TEXT, deleted_at TEXT
+      );
+      UPDATE schema_migrations SET version=6 WHERE version=7;
+      UPDATE app_metadata SET value='6' WHERE key='schema_version';
+    `);
+    const insert = db.prepare("INSERT INTO budgets VALUES (?, ?, ?, ?, ?, ?, 'Limit', ?, '2026-06-01', '2026-06-03', ?)");
+    insert.run("food", "category", before.categories[0].id, null, "2026-06", 12345, 1, null);
+    insert.run("card", "account", null, before.accounts[0].id, "2026-06", 40000, 0, null);
+    insert.run("later", "category", before.categories[0].id, null, "2026-07", 15000, 1, null);
+    insert.run("old", "category", before.categories[0].id, null, "2026-05", 10000, 1, "2026-06-03");
+    db.close();
+
+    const migrated = new LocalStore();
+    const active = migrated.get();
+    expect(active.transactions).toEqual(before.transactions);
+    expect(active.budgets).toHaveLength(3);
+    const june = active.budgets.find((b) => b.id === "food")!;
+    const july = active.budgets.find((b) => b.id === "later")!;
+    expect(june).toMatchObject({ amount: 123.45, active: true, notes: "Limit", createdAt: "2026-06-01", updatedAt: "2026-06-03" });
+    expect(active.budgets.find((b) => b.id === "card")).toMatchObject({ planId: june.planId, scope: "account", active: false });
+    expect(june.planId).not.toBe(july.planId);
+    expect(active.budgetAssignments).toEqual([
+      { period: "2026-06", kind: "override", planId: june.planId },
+      { period: "2026-07", kind: "override", planId: july.planId }
+    ]);
+    const backup = migrated.get({ includeDeleted: true });
+    expect(backup.budgets.find((b) => b.id === "old")?.deletedAt).toBe("2026-06-03");
+    expect(new LocalStore().get({ includeDeleted: true })).toEqual(backup);
+  });
+
+  it("round-trips shared limits, effective defaults and overrides through backup and restore", async () => {
+    const { store } = await import("../server/store");
+    const data = store.update((draft) => {
+      const limit = draft.budgets[0];
+      draft.budgetPlans!.push({ id: "travel", name: "Travel" });
+      draft.budgets.push({ ...limit, planId: "travel", id: "second", amount: 200 });
+      draft.budgetAssignments = [
+        { period: "2026-06", kind: "default", planId: limit.planId! },
+        { period: "2026-06", kind: "override", planId: "travel" },
+        { period: "2026-08", kind: "default", planId: "travel" }
+      ];
+    });
+    expect(store.clear().budgetPlans).toEqual([]);
+    const restored = store.replace(data);
+    expect(restored.budgetAssignments).toEqual(data.budgetAssignments);
+    expect(restored.budgetPlans).toEqual(data.budgetPlans);
+    expect(restored.budgets).toEqual(data.budgets);
+  });
+
+  it("rejects invalid plan and assignment references atomically", async () => {
+    const { store } = await import("../server/store");
+    const before = store.get();
+    const plan = before.budgetPlans![0];
+    const assignment = before.budgetAssignments![0];
+    expect(() => store.replace({ ...before, budgetPlans: [plan, { id: "other", name: " " + plan.name.toUpperCase() }] })).toThrow(/names/);
+    expect(() => store.replace({ ...before, budgetPlans: [{ ...plan, name: " " }] })).toThrow(/name/);
+    expect(() => store.replace({ ...before, budgetAssignments: [assignment, assignment] })).toThrow(/duplicate/);
+    expect(() => store.replace({ ...before, budgetAssignments: [{ ...assignment, period: "2026-13" }] })).toThrow(/month/);
+    expect(() => store.replace({ ...before, budgetAssignments: [{ ...assignment, planId: "missing" }] })).toThrow(/missing plan/);
+    expect(() => store.replace({ ...before, budgets: [{ ...before.budgets[0], planId: "missing" }] })).toThrow(/missing plan/);
+    expect(store.get()).toEqual(before);
   });
 
   it("restores monthly reviews from backups", async () => {
@@ -308,12 +386,12 @@ describe("SQLite local store", () => {
       DROP INDEX idx_transaction_payee;
       ALTER TABLE transactions DROP COLUMN payee_id;
       DROP TABLE payees;
-      UPDATE schema_migrations SET version=5 WHERE version=6;
+      UPDATE schema_migrations SET version=5 WHERE version=7;
       UPDATE app_metadata SET value='5' WHERE key='schema_version';
     `);
     db.close();
     const migrated = new LocalStore().get({ includeDeleted: true });
-    expect(migrated.version).toBe(6);
+    expect(migrated.version).toBe(7);
     expect(migrated).toEqual(before);
     expect(migrated.payees).toEqual([]);
     expect(new LocalStore().get({ includeDeleted: true })).toEqual(migrated);

@@ -1,43 +1,194 @@
 import { useMemo, useState } from "react";
-import { Pencil, Plus, Save, Trash2 } from "lucide-react";
+import { Copy, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { MutateFinanceData } from "../api";
-import type { AppData, Budget } from "../shared/types";
-import { budgetPerformance, currency, monthKey } from "../shared/finance";
-import { AsyncButton, ConfirmButton, EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
+import type { AppData, BudgetAssignment, BudgetPlan } from "../shared/types";
+import { budgetForMonth, budgetPerformance, currency, friendlyMonthLabel, monthKey } from "../shared/finance";
+import { ConfirmButton, EmptyState, MonthPicker, Panel, StatusPill } from "./Common";
+import { AssignBudget, BudgetEditor } from "./BudgetEditor";
 
-type BudgetDraft = Pick<Budget, "id" | "scope" | "categoryId" | "accountId" | "period" | "amount" | "notes" | "active">;
-
-const defaultBudgetCategoryId = (data: AppData) =>
-  data.categories.find((category) => !category.archived && category.type === "expense")?.id ?? "";
-
-const defaultBudgetAccountId = (data: AppData) => data.accounts.find((account) => !account.archived)?.id ?? "";
-
-const blankBudget = (period: string, categoryId = "", accountId = ""): BudgetDraft => ({
-  id: "",
-  scope: "category",
-  categoryId,
-  accountId,
-  period,
-  amount: 0,
-  notes: "",
-  active: true
-});
+type Dialog = { mode: "edit" | "duplicate" | "assign"; plan?: BudgetPlan };
 
 export const BudgetsScreen = ({ data, mutate, initialPeriod }: { data: AppData; mutate: MutateFinanceData; initialPeriod?: string }) => {
   const [period, setPeriod] = useState(initialPeriod ?? monthKey(new Date()));
-  const [draft, setDraft] = useState<BudgetDraft>(blankBudget(period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
-  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
-  const performance = useMemo(() => budgetPerformance(data, period), [data, period]);
-  const editing = Boolean(draft.id);
-  const categoryOptions = useMemo(
-    () =>
-      data.categories.filter(
-        (category) => !category.archived && (category.type === "expense" || category.type === "general" || category.type === "tax")
-      ),
-    [data.categories]
+  const [manage, setManage] = useState(false);
+  const [dialog, setDialog] = useState<Dialog>();
+  const plans = data.budgetPlans ?? [];
+  const assignments = data.budgetAssignments ?? [];
+  const { plan, assignment, defaultPlan } = budgetForMonth(data, period);
+  const override = assignment?.kind === "override";
+  const month = friendlyMonthLabel(period);
+  const remove = (item: BudgetAssignment) => mutate(`/api/budget-assignments/${item.kind}/${item.period}`, { method: "DELETE" });
+  const props = {
+    data,
+    mutate,
+    period,
+    close: () => setDialog(undefined),
+    onSaved: (assigned: boolean) => {
+      if (assigned) setManage(false);
+      else if (dialog?.mode === "duplicate" || !dialog?.plan) setManage(true);
+      setDialog(undefined);
+    }
+  };
+
+  return (
+    <>
+      <div className="budget-toolbar">
+        <div className="tabs">
+          <button aria-pressed={!manage} onClick={() => setManage(false)}>
+            Monthly view
+          </button>
+          <button aria-pressed={manage} onClick={() => setManage(true)}>
+            Manage budgets
+          </button>
+        </div>
+        <div className="button-row">
+          <MonthPicker value={period} onChange={setPeriod} />
+          <button className="button primary" onClick={() => setDialog({ mode: "edit" })}>
+            <Plus size={17} />
+            New budget
+          </button>
+        </div>
+      </div>
+      {manage ? (
+        <div className="screen-stack">
+          <Panel title="Saved budgets">
+            {plans.map((item) => {
+              const limits = data.budgets.filter((limit) => limit.planId === item.id);
+              const assigned = assignments.some((a) => a.planId === item.id);
+              return (
+                <div className="budget-row" key={item.id}>
+                  <div>
+                    <strong>{item.name}</strong>
+                    <small>
+                      {limits.length} spending {limits.length === 1 ? "limit" : "limits"} · {limits.filter((limit) => limit.active).length}{" "}
+                      active
+                    </small>
+                  </div>
+                  <div className="button-row">
+                    <button className="button small" onClick={() => setDialog({ mode: "assign", plan: item })}>
+                      Assign
+                    </button>
+                    <button className="button small" onClick={() => setDialog({ mode: "edit", plan: item })}>
+                      <Pencil size={15} />
+                      Edit
+                    </button>
+                    <button className="button small" onClick={() => setDialog({ mode: "duplicate", plan: item })}>
+                      <Copy size={15} />
+                      Duplicate
+                    </button>
+                    {!assigned && (
+                      <ConfirmButton
+                        label="Delete budget"
+                        prompt={`Delete ${item.name} and its spending limits?`}
+                        onConfirm={() => mutate("/api/budget-plans/" + encodeURIComponent(item.id), { method: "DELETE" })}
+                      >
+                        <Trash2 size={16} />
+                      </ConfirmButton>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {!plans.length && <EmptyState title="No saved budgets" detail="Create a budget to reuse its limits across months." />}
+          </Panel>
+          <Panel title="Budget assignments">
+            {[...assignments]
+              .sort((a, b) => b.period.localeCompare(a.period))
+              .map((item) => {
+                const from = friendlyMonthLabel(item.period);
+                const name = plans.find((p) => p.id === item.planId)?.name;
+                const isDefault = item.kind === "default";
+                return (
+                  <div className="budget-row" key={item.kind + item.period}>
+                    <div>
+                      <strong>{name}</strong>
+                      <small>{isDefault ? "Default from " + from : from + " only"}</small>
+                    </div>
+                    <div className="button-row">
+                      <button
+                        className="text-btn"
+                        onClick={() => {
+                          setPeriod(item.period);
+                          setManage(false);
+                        }}
+                      >
+                        View month
+                      </button>
+                      <ConfirmButton
+                        label={isDefault ? "Remove default" : "Remove override"}
+                        prompt={
+                          isDefault
+                            ? `Remove ${name} as the default from ${from}? Months until the next default change will use the previous default, if any. Overrides stay in place.`
+                            : `Remove the override for ${from} and use the applicable default, if any?`
+                        }
+                        onConfirm={() => remove(item)}
+                      >
+                        <Trash2 size={16} />
+                      </ConfirmButton>
+                    </div>
+                  </div>
+                );
+              })}
+            {!assignments.length && <EmptyState title="No assignments" detail="Assign a saved budget to one month or set a default." />}
+          </Panel>
+        </div>
+      ) : (
+        <div className="screen-grid budgets-layout">
+          <div className="panel budget-row span-full">
+            <div>
+              <div className="button-row">
+                <h2>{plan?.name ?? "No budget assigned"}</h2>
+                {assignment && <StatusPill tone="info">{override ? "Monthly override" : "Default"}</StatusPill>}
+              </div>
+              <small>
+                {override
+                  ? `${month} only · ${defaultPlan ? "Default is " + defaultPlan.name : "No default set"}`
+                  : assignment
+                    ? "Default since " + friendlyMonthLabel(assignment.period)
+                    : `Choose a budget for ${month} or set a default for this and future months.`}
+              </small>
+            </div>
+            <div className="button-row">
+              {override && (
+                <ConfirmButton
+                  className="button small"
+                  label={defaultPlan ? "Use default" : "Remove override"}
+                  prompt={`Remove the override for ${month}? ${defaultPlan ? defaultPlan.name + " will apply." : "No default is set."}`}
+                  onConfirm={() => remove(assignment)}
+                >
+                  <RotateCcw size={15} />
+                  {defaultPlan ? "Use default" : "Remove override"}
+                </ConfirmButton>
+              )}
+              {plan && (
+                <button className="button small" onClick={() => setDialog({ mode: "edit", plan })}>
+                  <Pencil size={15} />
+                  Edit budget
+                </button>
+              )}
+              {plans.length > 0 && (
+                <button className="button small" onClick={() => setDialog({ mode: "assign" })}>
+                  {plan ? "Change budget" : "Assign budget"}
+                </button>
+              )}
+            </div>
+          </div>
+          {plan && <BudgetResults data={data} period={period} />}
+        </div>
+      )}
+      {dialog &&
+        (dialog.mode === "assign" ? (
+          <AssignBudget {...props} selected={dialog.plan?.id} />
+        ) : (
+          <BudgetEditor {...props} plan={dialog.plan} duplicate={dialog.mode === "duplicate"} />
+        ))}
+    </>
   );
-  const accountOptions = useMemo(() => data.accounts.filter((account) => !account.archived), [data.accounts]);
+};
+
+function BudgetResults({ data, period }: { data: AppData; period: string }) {
+  const performance = useMemo(() => budgetPerformance(data, period), [data, period]);
   const performanceRows = useMemo(
     () =>
       performance.map((item) => ({
@@ -50,67 +201,10 @@ export const BudgetsScreen = ({ data, mutate, initialPeriod }: { data: AppData; 
     [performance]
   );
   const performanceChartHeight = Math.max(300, performanceRows.length * 44 + 92);
-  const targetSelected = draft.scope === "account" ? Boolean(draft.accountId) : Boolean(draft.categoryId);
-
-  const saveBudget = async () => {
-    const body = JSON.stringify({
-      ...draft,
-      categoryId: draft.scope === "category" ? draft.categoryId : undefined,
-      accountId: draft.scope === "account" ? draft.accountId : undefined,
-      amount: Number(draft.amount)
-    });
-    if (editing) {
-      await mutate(`/api/budgets/${draft.id}`, { method: "PUT", body });
-    } else {
-      await mutate("/api/budgets", { method: "POST", body });
-    }
-    setPeriod(draft.period);
-    setDraft(blankBudget(draft.period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
-    setBudgetModalOpen(false);
-  };
-
-  const openAddBudget = () => {
-    setDraft(blankBudget(period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
-    setBudgetModalOpen(true);
-  };
-
-  const editBudget = (budget: Budget) => {
-    setPeriod(budget.period);
-    setDraft({
-      id: budget.id,
-      scope: budget.scope,
-      categoryId: budget.categoryId,
-      accountId: budget.accountId,
-      period: budget.period,
-      amount: budget.amount,
-      notes: budget.notes,
-      active: budget.active
-    });
-    setBudgetModalOpen(true);
-  };
-
-  const closeBudgetModal = () => {
-    setBudgetModalOpen(false);
-    setDraft(blankBudget(period, defaultBudgetCategoryId(data), defaultBudgetAccountId(data)));
-  };
 
   return (
-    <div className="screen-grid budgets-layout">
-      <Panel
-        title="Monthly limits"
-        className="budgets-primary-panel"
-        action={
-          <div className="budgets-panel-actions">
-            <Field label="Period">
-              <input type="month" value={period} onChange={(event) => setPeriod(event.target.value)} />
-            </Field>
-            <button className="button primary" onClick={openAddBudget}>
-              <Plus size={16} />
-              Add Budget
-            </button>
-          </div>
-        }
-      >
+    <>
+      <Panel title="Monthly limits" className="budgets-primary-panel">
         <div className="table-wrap budgets-table-wrap">
           <table data-responsive="true" className="budgets-table">
             <colgroup>
@@ -120,17 +214,15 @@ export const BudgetsScreen = ({ data, mutate, initialPeriod }: { data: AppData; 
               <col className="budget-money-col" />
               <col className="budget-used-col" />
               <col className="budget-status-col" />
-              <col className="budget-actions-col" />
             </colgroup>
             <thead>
               <tr>
-                <th>Budget For</th>
+                <th>Budget for</th>
                 <th className="numeric">Budget</th>
                 <th className="numeric">Actual</th>
                 <th className="numeric">Remaining</th>
                 <th className="numeric">Used</th>
                 <th className="budget-status-heading">Status</th>
-                <th className="budget-actions-heading">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -139,7 +231,7 @@ export const BudgetsScreen = ({ data, mutate, initialPeriod }: { data: AppData; 
                   <td data-label="Budget for">
                     <strong>{item.name}</strong>
                     <span className="muted">{item.scopeLabel}</span>
-                    <span className="muted">{item.budget.notes || "No notes"}</span>
+                    {item.budget.notes && <span className="muted">{item.budget.notes}</span>}
                   </td>
                   <td data-label="Budget" className="numeric">
                     {currency(item.budget.amount)}
@@ -151,34 +243,23 @@ export const BudgetsScreen = ({ data, mutate, initialPeriod }: { data: AppData; 
                     {currency(item.remaining)}
                   </td>
                   <td data-label="Used" className="numeric">
-                    {item.percentUsed.toFixed(1)}%
-                    <progress aria-label={item.name} max="100" value={item.percentUsed} className={item.overBudget ? "over" : ""} />
+                    {item.budget.amount ? item.percentUsed.toFixed(1) + "%" : "—"}
+                    <progress
+                      aria-label={item.name}
+                      max="100"
+                      value={item.overBudget ? 100 : item.percentUsed}
+                      className={item.overBudget ? "over" : ""}
+                    />
                   </td>
                   <td data-label="Status" className="budget-status-cell">
                     {item.overBudget ? <StatusPill tone="bad">over</StatusPill> : <StatusPill tone="good">on track</StatusPill>}
-                  </td>
-                  <td className="actions-cell budget-table-actions">
-                    <button className="button small" onClick={() => editBudget(item.budget)}>
-                      <Pencil size={15} />
-                      Edit Budget
-                    </button>
-                    <ConfirmButton
-                      label="Delete budget"
-                      prompt={"Delete the " + item.name + " budget for " + period + "?"}
-                      onConfirm={() => mutate("/api/budgets/" + item.budget.id, { method: "DELETE" })}
-                    >
-                      <Trash2 size={15} />
-                    </ConfirmButton>
                   </td>
                 </tr>
               ))}
               {!performanceRows.length && (
                 <tr>
-                  <td colSpan={7}>
-                    <EmptyState
-                      title="No budgets for this period"
-                      detail="Add a category or account budget to start tracking performance."
-                    />
+                  <td colSpan={6}>
+                    <EmptyState title="No active limits" detail="Edit this budget to enable a category or account limit." />
                   </td>
                 </tr>
               )}
@@ -187,7 +268,11 @@ export const BudgetsScreen = ({ data, mutate, initialPeriod }: { data: AppData; 
         </div>
       </Panel>
 
-      <Panel title="Budget Performance" className="budgets-performance-panel" action={<StatusPill tone="info">{period}</StatusPill>}>
+      <Panel
+        title="Budget performance"
+        className="budgets-performance-panel"
+        action={<StatusPill tone="info">{friendlyMonthLabel(period)}</StatusPill>}
+      >
         <div className="chart-box budget-performance-chart">
           {performanceRows.length ? (
             <ResponsiveContainer width="100%" height={performanceChartHeight}>
@@ -217,92 +302,10 @@ export const BudgetsScreen = ({ data, mutate, initialPeriod }: { data: AppData; 
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <EmptyState title="No performance data" detail={`There are no active budgets for ${period}.`} />
+            <EmptyState title="No performance data" detail={`There are no active limits for ${period}.`} />
           )}
         </div>
       </Panel>
-
-      {budgetModalOpen && (
-        <Modal
-          title={editing ? "Edit Budget" : "Add Budget"}
-          onClose={closeBudgetModal}
-          footer={
-            <>
-              <button className="button ghost" onClick={closeBudgetModal}>
-                Cancel
-              </button>
-              <AsyncButton className="button primary" onClick={saveBudget} disabled={!targetSelected || !draft.amount}>
-                <Save size={16} />
-                {editing ? "Save Budget" : "Create Budget"}
-              </AsyncButton>
-            </>
-          }
-        >
-          <div className="form-grid budget-modal-form">
-            <Field label="Period">
-              <input
-                type="month"
-                value={draft.period}
-                onChange={(event) => setDraft((current) => ({ ...current, period: event.target.value }))}
-              />
-            </Field>
-            <Field label="Budget Type">
-              <select
-                value={draft.scope}
-                onChange={(event) => {
-                  const scope = event.target.value as Budget["scope"];
-                  setDraft({
-                    ...draft,
-                    scope,
-                    categoryId: scope === "category" ? draft.categoryId || defaultBudgetCategoryId(data) : undefined,
-                    accountId: scope === "account" ? draft.accountId || defaultBudgetAccountId(data) : undefined
-                  });
-                }}
-              >
-                <option value="category">Category</option>
-                <option value="account">Account</option>
-              </select>
-            </Field>
-            {draft.scope === "category" ? (
-              <Field label="Category">
-                <select value={draft.categoryId ?? ""} onChange={(event) => setDraft({ ...draft, categoryId: event.target.value })}>
-                  {categoryOptions.map((category) => (
-                    <option value={category.id} key={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ) : (
-              <Field label="Account">
-                <select value={draft.accountId ?? ""} onChange={(event) => setDraft({ ...draft, accountId: event.target.value })}>
-                  {accountOptions.map((account) => (
-                    <option value={account.id} key={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
-            <Field label="Budget Amount">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={draft.amount}
-                onChange={(event) => setDraft({ ...draft, amount: Number(event.target.value) })}
-              />
-            </Field>
-            <Field label="Notes">
-              <textarea rows={4} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
-            </Field>
-            <label className="check-row budget-active-row">
-              <input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} />
-              Active
-            </label>
-          </div>
-        </Modal>
-      )}
-    </div>
+    </>
   );
-};
+}

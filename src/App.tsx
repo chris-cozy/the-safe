@@ -93,6 +93,7 @@ export const App = () => {
   const [add, setAdd] = useState(false);
   const { data, loading, error, refresh, mutate } = useFinanceData();
   const navigate = (to: ViewId, mode: LedgerMode = "month") => {
+    setAdd(false);
     setView(to);
     setLedgerMode(mode);
     setMenu(null);

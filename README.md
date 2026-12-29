@@ -129,7 +129,7 @@ In the app, open `Data & backups` and select `Backup & restore`.
 - Restore accepts a previously exported JSON backup and replaces the current local data file.
 - Use `CSV import & export` to exchange transaction records. Use a JSON backup to preserve the complete ledger.
 
-The first launch of the redesign upgrades SQLite to schema version 6. Existing transactions start with an empty payee field. Make a backup before upgrading. Older builds do not preserve payee links when saving, so use a separate copy of the original database if you switch back.
+Make a backup before upgrading. On first launch, SQLite upgrades to schema version 7. Each existing month's spending limits become a named budget assigned only to that month. Restoring an older JSON backup uses the same conversion. Upgrades from before version 6 also add an empty payee field to existing transactions. Use a separate copy of the original database if you switch back to an older build.
 
 Back up the Docker volume manually:
 
@@ -168,6 +168,14 @@ Build production assets:
 npm run build
 ```
 
+## Reusable budgets
+
+In **Budgets**, select a month and choose **New budget**. Name the budget and add spending limits for categories or accounts. Save it for later, apply it to the selected month only, or make it the default starting that month.
+
+**Change budget** lets you assign an existing budget. A default stays in effect up to the next default change. Monthly overrides take priority. Choose **Use default** to remove an override and return to the default in effect for that month.
+
+**Manage budgets** lists saved budgets and assignments. Editing a budget changes the limits for all months using it, including earlier ones. To change just one month, duplicate the budget and assign the copy to that month. You can delete a budget once it has no assignments.
+
 ## Implemented Workflows
 
 - Create, edit, and archive accounts
@@ -177,19 +185,19 @@ npm run build
 - Review entries one at a time and choose 10, 50, or 100 rows per page. Charts use all matching entries.
 - Assign payees to expenses and refunds individually, by page, or across all matches. Preview description changes before optionally removing a matching payee prefix.
 - Add, rename, search, and merge payees in Settings
-- Add income, expenses, refunds, adjustments, investment contributions, and transfers
+- Add income, expenses, refunds, adjustments, investment contributions, and transfers with the last entry's date prefilled
 - Preview and save split deposits with fixed amounts or percentages across accounts
 - Track income source, deposit group metadata, source totals by date range, and all-time source totals
 - Keep transfers out of income, spending, and savings-rate calculations
 - Categorize and tag transactions
 - Manage categories and tags, including category merge
-- Set monthly budgets and compare budgeted vs actual spending
+- Set default budgets and monthly overrides, and compare limits with actual spending
 - Create recurring rules with fixed or percentage account allocations
 - Preserve recurring rule version snapshots when future rule amounts or allocations change
 - See active monthly expense rules, billing dates, and the combined total in Monthly Subscriptions
 - Explore projections in Trends and choose which categories appear in Monthly Category Comparison
 - Reconcile accounts by month
-- View dashboard cards, recent transactions, trend insights, net worth charts, cash flow charts, spending charts, and tax summaries
+- View dashboard cards, trend insights, net worth charts, cash flow charts, spending charts, and tax summaries
 - Export transactions to CSV, including payee, income source and deposit group metadata
 - Import CSV files with column mapping for payees and income sources, preview, and duplicate detection
 - Export and restore complete JSON backups

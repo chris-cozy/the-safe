@@ -99,12 +99,25 @@ export interface Tag extends AuditFields {
   updatedAt?: string;
 }
 
+export interface BudgetPlan {
+  id: string;
+  name: string;
+}
+
+export interface BudgetAssignment {
+  period: string;
+  kind: "default" | "override";
+  planId: string;
+}
+
 export interface Budget extends AuditFields {
   id: string;
   scope: BudgetScope;
   categoryId?: string;
   accountId?: string;
-  period: string;
+  planId?: string;
+  /** Only present on limits from older backups. */
+  period?: string;
   amount: number;
   notes: string;
   active: boolean;
@@ -198,6 +211,8 @@ export interface AppData {
   categories: Category[];
   tags: Tag[];
   budgets: Budget[];
+  budgetPlans?: BudgetPlan[];
+  budgetAssignments?: BudgetAssignment[];
   recurringRules: RecurringRule[];
   recurringRuleVersions?: RecurringRuleVersion[];
   reconciliationRecords: ReconciliationRecord[];

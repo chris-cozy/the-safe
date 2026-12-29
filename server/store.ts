@@ -10,6 +10,8 @@ import type {
   AppData,
   AppSettings,
   Budget,
+  BudgetAssignment,
+  BudgetPlan,
   Category,
   CategoryType,
   Frequency,
@@ -30,7 +32,10 @@ import { createEmptyData, createSeedData } from "../src/shared/seed";
 const configuredDataDir = process.env.DATA_DIR || path.resolve(process.cwd(), "data");
 const dbFile = process.env.DATABASE_PATH || process.env.SQLITE_PATH || path.join(configuredDataDir, "the-safe.db");
 const legacyJsonFile = process.env.LEGACY_JSON_FILE || path.join(configuredDataDir, "the-safe-data.json");
-const schemaVersion = 6;
+const schemaVersion = 7;
+type BudgetData = Pick<AppData, "budgets" | "budgetPlans" | "budgetAssignments">;
+const isBudgetMonth = (period: unknown): period is string =>
+  typeof period === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(period);
 
 const accountTypes: AccountType[] = ["Bills", "Personal Spending", "Emergency Fund", "Savings", "Investments", "Cash", "Other"];
 const transactionTypes: TransactionType[] = ["income", "expense", "transfer", "refund", "adjustment", "investment_contribution"];
@@ -63,6 +68,8 @@ const isAppData = (value: unknown): value is AppData => {
       Array.isArray(candidate.categories) &&
       Array.isArray(candidate.tags) &&
       Array.isArray(candidate.budgets) &&
+      (candidate.budgetPlans === undefined || Array.isArray(candidate.budgetPlans)) &&
+      (candidate.budgetAssignments === undefined || Array.isArray(candidate.budgetAssignments)) &&
       Array.isArray(candidate.recurringRules) &&
       Array.isArray(candidate.reconciliationRecords) &&
       candidate.settings
@@ -252,25 +259,30 @@ export class LocalStore {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_monthly_reviews_month_active ON monthly_reviews(month) WHERE deleted_at IS NULL;
       `);
     };
-    const createBudgetIndexes = () => {
+    const migrateBudgets = () => {
+      // Prior versions attached limits directly to months. Reuse the backup
+      // conversion so a restored ledger and an upgraded database agree.
+      const columns = this.db.prepare("PRAGMA table_info(budgets)").all() as Row[];
+      const legacy = columns.some((column) => column.name === "period");
+      const previous = legacy ? (this.db.prepare("SELECT * FROM budgets").all() as Row[]).map(this.rowToBudget) : [];
+      if (legacy) this.db.exec("DROP TABLE budgets");
       this.db.exec(`
-        CREATE INDEX IF NOT EXISTS idx_budgets_period ON budgets(period);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_category_period_active
-          ON budgets(category_id, period)
-          WHERE deleted_at IS NULL AND scope = 'category';
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_account_period_active
-          ON budgets(account_id, period)
-          WHERE deleted_at IS NULL AND scope = 'account';
-      `);
-    };
-    const createScopedBudgetTable = () => {
-      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS budget_plans (
+          id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(id)) > 0),
+          name TEXT COLLATE NOCASE NOT NULL UNIQUE CHECK (length(trim(name)) > 0)
+        );
+        CREATE TABLE IF NOT EXISTS budget_assignments (
+          period TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('default', 'override')),
+          plan_id TEXT NOT NULL REFERENCES budget_plans(id),
+          PRIMARY KEY (period, kind)
+        );
         CREATE TABLE IF NOT EXISTS budgets (
           id TEXT PRIMARY KEY,
           scope TEXT NOT NULL CHECK (scope IN ('category', 'account')),
           category_id TEXT REFERENCES categories(id) ON UPDATE CASCADE ON DELETE RESTRICT,
           account_id TEXT REFERENCES accounts(id) ON UPDATE CASCADE ON DELETE RESTRICT,
-          period TEXT NOT NULL,
+          plan_id TEXT NOT NULL REFERENCES budget_plans(id),
           amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
           notes TEXT NOT NULL DEFAULT '',
           active INTEGER NOT NULL CHECK (active IN (0, 1)),
@@ -282,64 +294,17 @@ export class LocalStore {
             (scope = 'account' AND account_id IS NOT NULL AND category_id IS NULL)
           )
         );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_category_plan_active
+          ON budgets(plan_id, category_id) WHERE deleted_at IS NULL AND scope = 'category';
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_account_plan_active
+          ON budgets(plan_id, account_id) WHERE deleted_at IS NULL AND scope = 'account';
       `);
-      createBudgetIndexes();
-    };
-    const ensureScopedBudgetTable = () => {
-      const budgetsTable = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'budgets'").get();
-      if (!budgetsTable) {
-        createScopedBudgetTable();
-        return;
-      }
-
-      const columns = this.db.prepare("PRAGMA table_info(budgets)").all() as Row[];
-      const columnNames = new Set(columns.map((row) => String(row.name)));
-      const categoryColumn = columns.find((row) => String(row.name) === "category_id");
-      const alreadyScoped = columnNames.has("scope") && columnNames.has("account_id") && categoryColumn && Number(categoryColumn.notnull) === 0;
-      if (alreadyScoped) {
-        createBudgetIndexes();
-        return;
-      }
-
-      this.db.exec(`
-        DROP INDEX IF EXISTS idx_budgets_period;
-        DROP INDEX IF EXISTS idx_budgets_category_period_active;
-        DROP INDEX IF EXISTS idx_budgets_account_period_active;
-        ALTER TABLE budgets RENAME TO budgets_legacy_scope_migration;
-      `);
-      createScopedBudgetTable();
-      const scopeExpression = columnNames.has("scope")
-        ? columnNames.has("account_id")
-          ? "COALESCE(scope, CASE WHEN account_id IS NOT NULL THEN 'account' ELSE 'category' END)"
-          : "COALESCE(scope, 'category')"
-        : "'category'";
-      const categoryExpression = columnNames.has("category_id") ? "category_id" : "NULL";
-      const accountExpression = columnNames.has("account_id") ? "account_id" : "NULL";
-      this.db.exec(`
-        INSERT INTO budgets (
-          id, scope, category_id, account_id, period, amount_cents, notes, active, created_at, updated_at, deleted_at
-        )
-        SELECT
-          id,
-          ${scopeExpression},
-          ${categoryExpression},
-          ${accountExpression},
-          period,
-          amount_cents,
-          notes,
-          active,
-          created_at,
-          updated_at,
-          deleted_at
-        FROM budgets_legacy_scope_migration;
-        DROP TABLE budgets_legacy_scope_migration;
-      `);
+      if (legacy) this.insertBudgets(this.normalizeBudgets({ budgets: previous }), now());
     };
 
     if ((applied.version ?? 0) >= schemaVersion) {
       ensureTransactionColumns();
       ensureMonthlyReviewTable();
-      ensureScopedBudgetTable();
       return;
     }
 
@@ -508,24 +473,6 @@ export class LocalStore {
           PRIMARY KEY (transfer_id, tag_id)
         );
 
-        CREATE TABLE IF NOT EXISTS budgets (
-          id TEXT PRIMARY KEY,
-          scope TEXT NOT NULL CHECK (scope IN ('category', 'account')),
-          category_id TEXT REFERENCES categories(id) ON UPDATE CASCADE ON DELETE RESTRICT,
-          account_id TEXT REFERENCES accounts(id) ON UPDATE CASCADE ON DELETE RESTRICT,
-          period TEXT NOT NULL,
-          amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
-          notes TEXT NOT NULL DEFAULT '',
-          active INTEGER NOT NULL CHECK (active IN (0, 1)),
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL,
-          deleted_at TEXT,
-          CHECK (
-            (scope = 'category' AND category_id IS NOT NULL AND account_id IS NULL) OR
-            (scope = 'account' AND account_id IS NOT NULL AND category_id IS NULL)
-          )
-        );
-
         CREATE TABLE IF NOT EXISTS reconciliation_records (
           id TEXT PRIMARY KEY,
           account_id TEXT NOT NULL REFERENCES accounts(id) ON UPDATE CASCADE ON DELETE RESTRICT,
@@ -557,9 +504,6 @@ export class LocalStore {
         CREATE INDEX IF NOT EXISTS idx_transactions_tax_date ON transactions(tax_relevant, date);
         CREATE INDEX IF NOT EXISTS idx_transfers_source_date ON transfers(source_account_id, date);
         CREATE INDEX IF NOT EXISTS idx_transfers_destination_date ON transfers(destination_account_id, date);
-        CREATE INDEX IF NOT EXISTS idx_budgets_period ON budgets(period);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_category_period_active ON budgets(category_id, period) WHERE deleted_at IS NULL AND scope = 'category';
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_account_period_active ON budgets(account_id, period) WHERE deleted_at IS NULL AND scope = 'account';
         CREATE INDEX IF NOT EXISTS idx_recurring_rules_active ON recurring_rules(active);
         CREATE INDEX IF NOT EXISTS idx_reconciliation_account_month ON reconciliation_records(account_id, month);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_reconciliation_account_month_active ON reconciliation_records(account_id, month) WHERE deleted_at IS NULL;
@@ -569,7 +513,7 @@ export class LocalStore {
 
       ensureTransactionColumns();
       ensureMonthlyReviewTable();
-      ensureScopedBudgetTable();
+      migrateBudgets();
 
       this.db.prepare("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('schema_version', ?)").run(String(schemaVersion));
       this.db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(schemaVersion, now());
@@ -620,7 +564,11 @@ export class LocalStore {
     const transfers = (this.db.prepare(`SELECT * FROM transfers${whereActive} ORDER BY date DESC, created_at DESC`).all() as Row[]).map((row) =>
       this.rowToTransfer(row, transferTagMap.get(String(row.id)) ?? [])
     );
-    const budgets = (this.db.prepare(`SELECT * FROM budgets${whereActive} ORDER BY period DESC`).all() as Row[]).map(this.rowToBudget);
+    const budgetPlans = this.db.prepare("SELECT id, name FROM budget_plans ORDER BY name").all() as BudgetPlan[];
+    const budgetAssignments = this.db.prepare(
+      "SELECT period, kind, plan_id AS planId FROM budget_assignments ORDER BY period, kind"
+    ).all() as BudgetAssignment[];
+    const budgets = (this.db.prepare(`SELECT * FROM budgets${whereActive} ORDER BY rowid`).all() as Row[]).map(this.rowToBudget);
     const reconciliationRecords = (this.db.prepare(`SELECT * FROM reconciliation_records${whereActive} ORDER BY month DESC`).all() as Row[]).map(
       this.rowToReconciliationRecord
     );
@@ -637,6 +585,8 @@ export class LocalStore {
       categories,
       tags,
       budgets,
+      budgetPlans,
+      budgetAssignments,
       recurringRules,
       recurringRuleVersions,
       reconciliationRecords,
@@ -816,7 +766,7 @@ export class LocalStore {
     scope: String(row.scope ?? (row.account_id ? "account" : "category")) as BudgetScope,
     categoryId: row.category_id ? String(row.category_id) : undefined,
     accountId: row.account_id ? String(row.account_id) : undefined,
-    period: String(row.period),
+    ...("period" in row ? { period: String(row.period) } : { planId: String(row.plan_id) }),
     amount: money(Number(row.amount_cents)),
     notes: String(row.notes ?? ""),
     active: intToBool(row.active),
@@ -853,7 +803,7 @@ export class LocalStore {
     const prepared = this.ensureRecurringVersions({
       ...data,
       payees: data.payees ?? [],
-      budgets: this.normalizeBudgets(data.budgets ?? []),
+      ...this.normalizeBudgets(data),
       monthlyReviews: data.monthlyReviews ?? []
     });
     this.validate(prepared);
@@ -871,6 +821,8 @@ export class LocalStore {
       DELETE FROM monthly_reviews;
       DELETE FROM reconciliation_records;
       DELETE FROM budgets;
+      DELETE FROM budget_assignments;
+      DELETE FROM budget_plans;
       DELETE FROM transfer_tags;
       DELETE FROM transfers;
       DELETE FROM transaction_tags;
@@ -1108,25 +1060,7 @@ export class LocalStore {
       transfer.tags.forEach((tagId, position) => insertTransferTag.run(transfer.id, tagId, position));
     }
 
-    const insertBudget = this.db.prepare(
-      `INSERT INTO budgets (id, scope, category_id, account_id, period, amount_cents, notes, active, created_at, updated_at, deleted_at)
-       VALUES (@id, @scope, @categoryId, @accountId, @period, @amountCents, @notes, @active, @createdAt, @updatedAt, @deletedAt)`
-    );
-    for (const budget of data.budgets) {
-      insertBudget.run({
-        id: budget.id,
-        scope: budget.scope,
-        categoryId: nullable(budget.categoryId),
-        accountId: nullable(budget.accountId),
-        period: budget.period,
-        amountCents: cents(budget.amount),
-        notes: budget.notes || "",
-        active: boolToInt(budget.active),
-        createdAt: normalizeTimestamp(budget.createdAt, timestamp),
-        updatedAt: normalizeTimestamp(budget.updatedAt, budget.createdAt || timestamp),
-        deletedAt: nullable(budget.deletedAt)
-      });
-    }
+    this.insertBudgets(data, timestamp);
 
     const insertReconciliation = this.db.prepare(
       `INSERT INTO reconciliation_records (
@@ -1170,16 +1104,52 @@ export class LocalStore {
     }
   }
 
-  private normalizeBudgets(budgets: Budget[] = []): Budget[] {
-    return budgets.map((budget) => {
-      const scope = budget.scope || (budget.accountId ? "account" : "category");
-      return {
-        ...budget,
-        scope,
-        categoryId: scope === "category" ? budget.categoryId : undefined,
-        accountId: scope === "account" ? budget.accountId : undefined
-      };
+  private insertBudgets(data: BudgetData, timestamp: string) {
+    const insertPlan = this.db.prepare("INSERT INTO budget_plans (id, name) VALUES (?, ?)");
+    for (const plan of data.budgetPlans ?? []) insertPlan.run(plan.id, plan.name);
+    const insertAssignment = this.db.prepare("INSERT INTO budget_assignments (period, kind, plan_id) VALUES (?, ?, ?)");
+    for (const { period, kind, planId } of data.budgetAssignments ?? []) insertAssignment.run(period, kind, planId);
+
+    const insertBudget = this.db.prepare(
+      `INSERT INTO budgets (id, scope, category_id, account_id, plan_id, amount_cents, notes, active, created_at, updated_at, deleted_at)
+       VALUES (@id, @scope, @categoryId, @accountId, @planId, @amountCents, @notes, @active, @createdAt, @updatedAt, @deletedAt)`
+    );
+    for (const budget of data.budgets) {
+      insertBudget.run({
+        id: budget.id,
+        scope: budget.scope,
+        categoryId: nullable(budget.categoryId),
+        accountId: nullable(budget.accountId),
+        planId: budget.planId,
+        amountCents: cents(budget.amount),
+        notes: budget.notes || "",
+        active: boolToInt(budget.active),
+        createdAt: normalizeTimestamp(budget.createdAt, timestamp),
+        updatedAt: normalizeTimestamp(budget.updatedAt, budget.createdAt || timestamp),
+        deletedAt: nullable(budget.deletedAt)
+      });
+    }
+  }
+
+  private normalizeBudgets(data: BudgetData): BudgetData {
+    const budgetPlans = [...(data.budgetPlans ?? [])];
+    const budgetAssignments = [...(data.budgetAssignments ?? [])];
+    const budgets = data.budgets.map(({ period, ...budget }) => {
+      const scope = budget.scope ?? (budget.accountId ? "account" : "category");
+      if (budget.planId !== undefined) return { ...budget, scope };
+      if (!isBudgetMonth(period)) throw new Error(`Budget ${budget.id} needs a plan or a valid legacy month.`);
+      const planId = `legacy-${period}`;
+      if (!budgetPlans.some((plan) => plan.id === planId)) {
+        const name = new Date(`${period}-01T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+        budgetPlans.push({ id: planId, name });
+      }
+      // Deleted-only periods must not mask a future default.
+      if (!budget.deletedAt && !budgetAssignments.some((a) => a.kind === "override" && a.period === period && a.planId === planId)) {
+        budgetAssignments.push({ period, kind: "override", planId });
+      }
+      return { ...budget, scope, planId };
     });
+    return { budgets, budgetPlans, budgetAssignments };
   }
 
   private ensureRecurringVersions(data: AppData): AppData {
@@ -1336,8 +1306,26 @@ export class LocalStore {
       }
     }
 
+    const plans = data.budgetPlans ?? [];
+    if (plans.some((p) => typeof p?.id !== "string" || !p.id.trim() || typeof p.name !== "string" || !p.name.trim())) {
+      throw new Error("Each budget plan needs an id and name.");
+    }
+    const planIds = new Set(plans.map((plan) => plan.id));
+    assertUnique(errors, "Budget plans", plans.map((plan) => plan.id));
+    if (new Set(plans.map((plan) => nameKey(plan.name))).size !== plans.length) {
+      errors.push("Budget names must be unique.");
+    }
+    const assignments = data.budgetAssignments ?? [];
+    assertUnique(errors, "Budget assignments", assignments.map((a) => `${a.kind}:${a.period}`));
+    for (const assignment of assignments) {
+      if (!isBudgetMonth(assignment.period)) errors.push("Budget assignment must specify a month (YYYY-MM).");
+      assertEnum(errors, "Budget assignment kind", assignment.kind, ["default", "override"]);
+      if (!planIds.has(assignment.planId)) errors.push("Budget assignment references a missing plan.");
+    }
+
     const budgetKeys = new Set<string>();
     for (const budget of data.budgets) {
+      if (!budget.planId || !planIds.has(budget.planId)) errors.push(`Budget ${budget.id} references a missing plan.`);
       const scope = budget.scope || (budget.accountId ? "account" : "category");
       if (scope !== "category" && scope !== "account") errors.push(`Budget ${budget.id} scope must be category or account.`);
       if (scope === "category") {
@@ -1350,11 +1338,10 @@ export class LocalStore {
         if (budget.accountId && !accountIds.has(budget.accountId)) errors.push(`Budget ${budget.id} references missing account ${budget.accountId}.`);
         if (budget.categoryId) errors.push(`Budget ${budget.id} cannot have both account and category scope.`);
       }
-      assertMonth(errors, `Budget ${budget.id} period`, budget.period);
       if (!Number.isFinite(budget.amount) || budget.amount < 0) errors.push(`Budget ${budget.id} amount must be zero or positive.`);
-      const key = `${scope}:${scope === "account" ? budget.accountId : budget.categoryId}:${budget.period}`;
+      const key = JSON.stringify([budget.planId, scope, scope === "account" ? budget.accountId : budget.categoryId]);
       if (!budget.deletedAt) {
-        if (budgetKeys.has(key)) errors.push(`Budget ${scope} ${scope === "account" ? budget.accountId : budget.categoryId} already has a budget for ${budget.period}.`);
+        if (budgetKeys.has(key)) errors.push(`This ${scope} already has a limit in the selected budget.`);
         budgetKeys.add(key);
       }
     }

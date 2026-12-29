@@ -30,6 +30,7 @@ export const SettingsScreen = ({ data, mutate }: { data: AppData; mutate: Mutate
     data.transactions.length > 0 ||
     data.transfers.length > 0 ||
     data.budgets.length > 0 ||
+    Boolean(data.budgetPlans?.length) ||
     data.recurringRules.length > 0 ||
     (data.recurringRuleVersions?.length ?? 0) > 0 ||
     data.reconciliationRecords.length > 0;

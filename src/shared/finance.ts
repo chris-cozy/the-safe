@@ -3,6 +3,7 @@ import type {
   AllocationType,
   AppData,
   BalanceSnapshot,
+  BudgetAssignment,
   BudgetPerformance,
   DashboardSummary,
   RecurringPreviewItem,
@@ -96,9 +97,26 @@ export const dashboardSummary = (data: AppData, period = monthKey(new Date())): 
   };
 };
 
-export const budgetPerformance = (data: AppData, period: string): BudgetPerformance[] =>
-  data.budgets
-    .filter((budget) => budget.period === period && budget.active)
+export function budgetForMonth(data: AppData, period: string) {
+  let currentDefault: BudgetAssignment | undefined;
+  let override: BudgetAssignment | undefined;
+  for (const assignment of data.budgetAssignments ?? []) {
+    if (assignment.kind === "override") {
+      if (assignment.period === period) override = assignment;
+    } else if (assignment.period <= period && (!currentDefault || assignment.period > currentDefault.period)) {
+      currentDefault = assignment;
+    }
+  }
+  const assignment = override ?? currentDefault;
+  const plan = data.budgetPlans?.find((item) => item.id === assignment?.planId);
+  const defaultPlan = data.budgetPlans?.find((item) => item.id === currentDefault?.planId);
+  return { plan, assignment, defaultPlan, currentDefault };
+}
+
+export const budgetPerformance = (data: AppData, period: string): BudgetPerformance[] => {
+  const { plan } = budgetForMonth(data, period);
+  return data.budgets
+    .filter((budget) => budget.active && !budget.deletedAt && (plan ? budget.planId === plan.id : budget.period === period))
     .map((budget) => {
       const scope = budget.scope ?? (budget.accountId ? "account" : "category");
       const actual =
@@ -117,6 +135,7 @@ export const budgetPerformance = (data: AppData, period: string): BudgetPerforma
         overBudget: actual > budget.amount
       };
     });
+};
 
 export const spendingByCategory = (data: AppData, period: string) => {
   const totals = new Map<string, number>();
@@ -222,6 +241,7 @@ export const dataHistoryMonths = (data: AppData, endDate = new Date()) => {
     ...data.transactions.map((transaction) => periodFromValue(transaction.date)),
     ...data.transfers.map((transfer) => periodFromValue(transfer.date)),
     ...data.budgets.map((budget) => periodFromValue(budget.period)),
+    ...(data.budgetAssignments ?? []).map((assignment) => assignment.period),
     ...data.reconciliationRecords.map((record) => periodFromValue(record.month)),
     ...(data.monthlyReviews ?? []).map((review) => periodFromValue(review.month)),
     ...data.recurringRules.map((rule) => periodFromValue(rule.startDate))

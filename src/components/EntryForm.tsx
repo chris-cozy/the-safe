@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Check, Copy, Delete, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown, Copy, Delete, Trash2, X } from "lucide-react";
 import type { MutateFinanceData } from "../api";
 import type { AppData, Transaction, TransactionType, Transfer } from "../shared/types";
 import { currency, todayIso } from "../shared/finance";
@@ -15,15 +15,33 @@ type Props = {
   entry?: Entry;
   accountId?: string;
   categoryId?: string;
-  date?: string;
   onClose: () => void;
   onNext?: (updated?: AppData) => void;
   inline?: boolean;
 };
 
-const types: TransactionType[] = ["expense", "income", "refund", "adjustment", "investment_contribution"];
+const otherTypes: TransactionType[] = ["refund", "adjustment", "investment_contribution"];
+const types: TransactionType[] = ["expense", "income", ...otherTypes];
 const commonTypes: TransactionType[] = ["expense", "income", "transfer"];
 const label = (type: string) => (type[0].toUpperCase() + type.slice(1)).replace("_", " ");
+
+function lastEntryDate(data: AppData) {
+  // Ledger rows are sorted by transaction date. A newly entered backdated item should win.
+  let latest: Transaction | Transfer | undefined;
+  for (const list of [data.transactions, data.transfers]) {
+    for (const item of list) {
+      if (item.deletedAt) continue;
+      if (
+        !latest ||
+        (item.createdAt ?? "") > (latest.createdAt ?? "") ||
+        (item.createdAt === latest.createdAt && item.date > latest.date)
+      ) {
+        latest = item;
+      }
+    }
+  }
+  return latest?.date ?? todayIso();
+}
 
 function NumberPad({ set, value, signed }: { value: string; set: (v: string) => void; signed: boolean }) {
   function press(key: string) {
@@ -43,7 +61,7 @@ function NumberPad({ set, value, signed }: { value: string; set: (v: string) => 
   );
 }
 
-export function EntryForm({ data, mutate, entry, accountId, categoryId, date, onClose, onNext, inline }: Props) {
+export function EntryForm({ data, mutate, entry, accountId, categoryId, onClose, onNext, inline }: Props) {
   const tx = entry?.kind === "transaction" ? entry.original : undefined;
   const transfer = entry?.kind === "transfer" ? entry.original : undefined;
   const accounts = data.accounts;
@@ -51,7 +69,11 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, date, on
     tx?.accountId ?? transfer?.sourceAccountId ?? accountId ?? accounts.find((a) => !a.archived)?.id ?? accounts[0]?.id ?? "";
   const [type, setType] = useState<TransactionType>(tx?.type ?? (transfer ? "transfer" : "expense"));
   const [amount, setAmount] = useState(entry ? String(entry.original.amount) : "");
-  const [day, setDay] = useState(entry?.original.date ?? date ?? todayIso());
+  const [day, setDay] = useState(() => entry?.original.date ?? lastEntryDate(data));
+  const amountInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!entry) amountInput.current?.focus();
+  }, [entry, inline]);
   const [account, setAccount] = useState(initialAccount);
   const [destination, setDestination] = useState(transfer?.destinationAccountId ?? accounts.find((a) => a.id !== initialAccount)?.id ?? "");
   const [status, setStatus] = useState(transfer?.status ?? "posted");
@@ -68,6 +90,7 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, date, on
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const isTransfer = type === "transfer" && !tx;
+  const isOther = otherTypes.includes(type);
   const reviewable = tx && !tx.reviewed && !!onNext;
   const path = (isTransfer ? "/api/transfers" : "/api/transactions") + (entry ? "/" + entry.original.id : "");
   const valid =
@@ -117,6 +140,17 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, date, on
     </option>
   ));
   const title = !entry ? "Add entry" : isTransfer ? "Edit transfer" : reviewable ? "Review entry" : "Edit transaction";
+  const statusField = (
+    <Field label="Status">
+      <select value={status} onChange={(e) => setStatus(e.target.value as Transfer["status"])}>
+        {["scheduled", "posted", "reconciled"].map((s) => (
+          <option key={s} value={s}>
+            {label(s)}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
   const fields: ReactNode = (
     <>
       {entry && (
@@ -132,20 +166,39 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, date, on
         </div>
       )}
       {!entry && (
-        <div className="segmented">
+        <div className="segmented entry-types" role="group" aria-label="Transaction type">
           {commonTypes.map((t) => (
-            <button key={t} className={type === t ? "active" : ""} onClick={() => switchType(t)}>
+            <button key={t} aria-pressed={type === t} className={type === t ? "active" : ""} onClick={() => switchType(t)}>
               {label(t)}
             </button>
           ))}
+          <label className={"other-type" + (isOther ? " active" : "")}>
+            {isOther ? label(type) : "Other"}
+            <ChevronDown size={14} />
+            <select
+              aria-label="Other transaction type"
+              value={isOther ? type : ""}
+              onChange={(e) => switchType(e.target.value as TransactionType)}
+            >
+              <option value="" hidden disabled>
+                Other
+              </option>
+              {otherTypes.map((t) => (
+                <option key={t} value={t}>
+                  {label(t)}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       )}
-      <div className="form-grid entry-fields">
+      <div className="form-grid entry-fields" data-type={type}>
         <label className="field amount-input">
           <span>Amount</span>
           <div className="money-field">
             $
             <input
+              ref={amountInput}
               aria-label="Amount"
               type="text"
               inputMode={!entry && matchMedia("(max-width:1030px)").matches ? "none" : "decimal"}
@@ -195,63 +248,56 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, date, on
             </select>
           </Field>
         )}
+        {!entry && isTransfer && statusField}
         <Field label="Description">
           <textarea rows={1} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional notes" />
         </Field>
-        {!isTransfer && (
+        {tx && (
           <label className="check-row">
             <input type="checkbox" checked={tax} onChange={(e) => setTax(e.target.checked)} />
             Tax relevant
           </label>
         )}
       </div>
-      <details className="more-fields">
-        <summary>More details</summary>
-        <div className="form-grid">
-          {isTransfer ? (
-            <Field label="Status">
-              <select value={status} onChange={(e) => setStatus(e.target.value as Transfer["status"])}>
-                {["scheduled", "posted", "reconciled"].map((s) => (
-                  <option key={s} value={s}>
-                    {label(s)}
+      {entry && (
+        <details className="more-fields">
+          <summary>More details</summary>
+          <div className="form-grid">
+            {isTransfer ? (
+              statusField
+            ) : (
+              <Field label="Type">
+                <select value={type} disabled={!!tx?.depositGroupId} onChange={(e) => switchType(e.target.value as TransactionType)}>
+                  {types.map((t) => (
+                    <option key={t} value={t}>
+                      {label(t)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field label="Tags">
+              <select multiple value={tags} onChange={(e) => setTags(Array.from(e.target.selectedOptions, (o) => o.value))}>
+                {data.tags.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
                   </option>
                 ))}
               </select>
             </Field>
-          ) : (
-            <Field label="Type">
-              <select value={type} disabled={!!tx?.depositGroupId} onChange={(e) => switchType(e.target.value as TransactionType)}>
-                {types.map((t) => (
-                  <option key={t} value={t}>
-                    {label(t)}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
-          <Field label="Tags">
-            <select multiple value={tags} onChange={(e) => setTags(Array.from(e.target.selectedOptions, (o) => o.value))}>
-              {data.tags.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {!isTransfer && (
-            <>
-              <label className="check-row">
-                <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
-                Reviewed
-              </label>
-              <label className="check-row">
-                <input type="checkbox" checked={reconciled} onChange={(e) => setReconciled(e.target.checked)} />
-                Reconciled
-              </label>
-            </>
-          )}
-        </div>
-        {entry && (
+            {!isTransfer && (
+              <>
+                <label className="check-row">
+                  <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
+                  Reviewed
+                </label>
+                <label className="check-row">
+                  <input type="checkbox" checked={reconciled} onChange={(e) => setReconciled(e.target.checked)} />
+                  Reconciled
+                </label>
+              </>
+            )}
+          </div>
           <div className="button-row">
             {tx && (
               <button
@@ -286,8 +332,8 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, date, on
               Delete
             </ConfirmButton>
           </div>
-        )}
-      </details>
+        </details>
+      )}
       {!entry && <NumberPad value={amount} set={setAmount} signed={type === "adjustment"} />}
       {!account && <p className="muted">Create an account first.</p>}
       {isTransfer && (!destination || account === destination) && <p role="alert">Choose two different accounts.</p>}
@@ -313,7 +359,13 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, date, on
     </>
   );
   return inline ? (
-    <aside className="panel entry-editor">
+    <aside
+      className="panel entry-editor"
+      aria-label={title}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") close();
+      }}
+    >
       <div className="panel-header">
         <h2>{title}</h2>
         <button aria-label="Close editor" onClick={close}>

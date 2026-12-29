@@ -207,6 +207,7 @@ option {
 }
 .button.primary,
 .button.primary:not(:disabled):hover,
+.segmented .other-type.active,
 .segmented button.active,
 .segmented button.active:hover {
   background: var(--accent);
@@ -245,7 +246,6 @@ option {
 }
 .button-row,
 .toolbar-panel,
-.budgets-panel-actions,
 .deposits-panel-actions,
 .monthly-comparison-actions,
 .chip-grid,
@@ -258,7 +258,6 @@ option {
 }
 .toolbar-panel,
 .deposits-panel-actions,
-.budgets-panel-actions,
 .monthly-comparison-actions {
   align-items: flex-end;
 }
@@ -270,7 +269,8 @@ option {
   gap: 4px;
   padding: 4px;
 }
-.segmented button {
+.segmented button,
+.segmented .other-type {
   flex: 1;
   padding: 8px 11px;
   color: #c2d0e1;
@@ -278,7 +278,8 @@ option {
   font-size: 0.94rem;
   font-weight: 650;
 }
-.segmented button:hover {
+.segmented button:hover,
+.segmented .other-type:not(.active):hover {
   background: var(--soft);
 }
 .tabs {
@@ -849,14 +850,6 @@ progress.over {
 .summary-row strong {
   font-weight: 690;
 }
-.overview-entries .summary-row > div {
-  flex: 1;
-}
-.entry-account {
-  width: 24%;
-  font-size: 0.89em;
-  color: var(--muted);
-}
 .row-icon {
   display: inline-grid;
   place-items: center;
@@ -913,12 +906,17 @@ progress.over {
   text-align: right;
   min-width: 0;
 }
+.overview-budget {
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+}
 .budget-line {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  margin-top: 15px;
+  padding-block: 8px;
   gap: 5px;
+  overflow-wrap: anywhere;
 }
 .budget-line progress {
   grid-column: 1/-1;
@@ -1015,7 +1013,6 @@ body:has(dialog[open]) {
 }
 .check-grid,
 .allocation-box,
-.budget-active-row,
 .settings-modal-note,
 .form-grid > .button:only-of-type {
   grid-column: 1/-1;
@@ -1128,9 +1125,6 @@ body:has(dialog[open]) {
   height: 42px;
   resize: vertical;
 }
-.mobile-account {
-  display: none;
-}
 @media (min-width: 1031px) {
   .view-transactions .topbar {
     margin-bottom: 0;
@@ -1143,13 +1137,29 @@ body:has(dialog[open]) {
   .overview-accounts .overview-list:has(:nth-child(5)) .summary-row {
     padding-block: 10px;
   }
+  .overview .summary-lines {
+    display: grid;
+    grid-template-columns: 0.9fr 1fr 1.3fr 1.2fr 1fr;
+    gap: var(--gap);
+  }
+  .overview .summary-lines > div {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0;
+    border-bottom: none;
+    gap: 8px;
+  }
+  .overview .summary-lines > div + div {
+    border-left: 1px solid var(--line);
+    padding-left: var(--gap);
+  }
+  .overview .summary-lines strong,
+  .overview .summary-lines button {
+    font-size: clamp(16px, 1.25vw, 21px);
+    text-align: left;
+  }
   .entry-editor .money-field input:not([type="checkbox"]) {
     padding-left: 1px;
-  }
-}
-@media (max-width: 1199px) {
-  .mobile-account {
-    display: inline;
   }
 }
 .deposit-preview {
@@ -1197,6 +1207,74 @@ body:has(dialog[open]) {
 }
 .entry-fields {
   margin-top: 13px;
+}
+.entry-types {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+.entry-types button,
+.entry-types .other-type {
+  padding-inline: 4px;
+  font-size: 0.88rem;
+}
+.other-type {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+.other-type:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.other-type select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  min-height: 0;
+  opacity: 0;
+}
+.entry-editor:has(.entry-types) .editor-actions,
+.entry-types ~ .number-pad {
+  margin-top: 18px;
+}
+@media (min-width: 771px) {
+  .sheet:has(.entry-types) {
+    width: clamp(390px, 32vw, 500px);
+    max-height: calc(100dvh - 32px);
+    margin: 16px 16px auto auto;
+    border-color: var(--line);
+    border-radius: 16px;
+  }
+  .sheet:has(.entry-types)::backdrop {
+    background: #02060b80;
+    backdrop-filter: none;
+  }
+  .sheet:has(.entry-types) .modal-header {
+    border: 0;
+    padding-bottom: 0;
+  }
+  .sheet:has(.entry-types) .modal-body {
+    padding-block: 14px;
+  }
+  .sheet:has(.entry-types) .modal-actions {
+    border: 0;
+    padding-top: 4px;
+  }
+  .sheet:has(.entry-types) .modal-actions button {
+    flex: auto;
+  }
+  .entry-types + .entry-fields {
+    gap: 11px;
+  }
+  .entry-types + .entry-fields :is(.combobox, .field:has(input[list]), .field:has(textarea)) {
+    grid-column: 1/-1;
+  }
+  .entry-types + .entry-fields[data-type="transfer"] .field:has(textarea) {
+    grid-column: auto;
+  }
 }
 .entry-summary {
   margin: 15px 0 20px;
@@ -1515,6 +1593,72 @@ body:has(dialog[open]) {
 .deposits-source-side {
   align-content: start;
 }
+.budget-toolbar,
+.budget-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 15px;
+  overflow-wrap: anywhere;
+}
+.budget-toolbar {
+  margin-bottom: var(--gap);
+}
+.budget-toolbar .tabs {
+  margin: 0;
+}
+.budget-toolbar .tabs button {
+  padding-top: 10px;
+}
+.budget-row + .budget-row {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  margin-top: 15px;
+}
+.budget-limit {
+  display: grid;
+  grid-template-columns: 1fr 1.7fr 1fr 1.4fr auto auto;
+  gap: 12px;
+  align-items: end;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.budget-limit .icon-button {
+  min-height: 42px;
+}
+@media (max-width: 900px) {
+  .budget-limit {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
+  }
+  .budget-limit .icon-button {
+    justify-self: end;
+  }
+}
+@media (max-width: 620px) {
+  .budget-limit {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  }
+  .budget-toolbar .button-row {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .budget-toolbar .month-picker,
+  .budget-toolbar .button {
+    font-size: 0.9rem;
+    padding-inline: 8px;
+    gap: 5px;
+  }
+  .budget-row .button-row {
+    gap: 6px;
+  }
+  .budget-row > .button-row {
+    width: 100%;
+  }
+  .budget-row > .button-row .button {
+    flex: 1 0 auto;
+  }
+}
 .budgets-table progress {
   min-width: 70px;
 }
@@ -1534,9 +1678,6 @@ body:has(dialog[open]) {
   }
   .two-column > .span-2 {
     grid-column: 1/-1;
-  }
-  .entry-account {
-    display: none;
   }
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1645,19 +1786,11 @@ body:has(dialog[open]) {
   .span-2 {
     grid-column: 1/-1;
   }
-  .overview-accounts {
-    order: 2;
-  }
-  .subscriptions {
-    order: 3;
-  }
-  .overview > .panel:not([class*="overview-"], .subscriptions) {
-    order: 4;
-  }
-  .overview-entries .overview-list {
-    max-height: 235px;
+  .mobile-review {
+    order: -1;
   }
   .hero {
+    order: -2;
     padding: 18px;
   }
   .hero .display-amount {
@@ -1798,31 +1931,19 @@ body:has(dialog[open]) {
   .sheet:has(.number-pad) .entry-fields {
     gap: 9px;
   }
-  .sheet:has(.number-pad) .check-row {
-    align-self: end;
-    min-height: 42px;
-  }
-  .sheet:has(.number-pad) .more-fields {
-    margin: 9px 0;
-  }
-  .sheet:has(.number-pad) .more-fields summary {
-    padding: 10px 0;
+  .entry-types + .entry-fields .field:last-child:nth-child(even) {
+    grid-column: 1/-1;
   }
   .deposits-panel-actions,
-  .budgets-panel-actions,
   .monthly-comparison-actions,
   .accounts-actions {
     width: 100%;
   }
   .deposits-panel-actions > *,
   .monthly-comparison-actions > *,
-  .accounts-actions > *,
-  .budgets-panel-actions > * {
+  .accounts-actions > * {
     flex: 1;
     min-width: 125px;
-  }
-  .budgets-panel-actions .field {
-    flex-basis: 175px;
   }
   .view-settings .summary-lines > div {
     display: grid;
@@ -1981,6 +2102,11 @@ body:has(dialog[open]) {
   .deposit-allocation-row select,
   .deposit-allocation-row input:not([type="checkbox"]) {
     padding-inline: 6px;
+  }
+}
+@media (max-width: 360px) {
+  .entry-types {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 @media (max-width: 540px) {

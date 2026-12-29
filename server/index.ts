@@ -5,12 +5,12 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { existsSync } from "fs";
 import { store } from "./store";
+import { deleteBudgetPlan, removeBudgetAssignment, saveBudgetPlan, setBudgetAssignment } from "./budgets";
 import type {
   Account,
   AllocationRule,
   AllocationType,
   AppData,
-  Budget,
   Category,
   MonthlyReview,
   ReconciliationRecord,
@@ -43,22 +43,6 @@ const requireNumber = (value: unknown, fallback = 0) => {
 };
 
 const safeTags = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
-
-const budgetScopeFromBody = (body: Record<string, unknown>, fallback?: Budget) =>
-  body.scope === "account" || (!body.scope && body.accountId && !body.categoryId)
-    ? "account"
-    : body.scope === "category"
-      ? "category"
-      : fallback?.scope || "category";
-
-const scopedBudgetFieldsFromBody = (body: Record<string, unknown>, fallback?: Budget) => {
-  const scope = budgetScopeFromBody(body, fallback);
-  return {
-    scope,
-    categoryId: scope === "category" ? String(body.categoryId ?? fallback?.categoryId ?? "") : undefined,
-    accountId: scope === "account" ? String(body.accountId ?? fallback?.accountId ?? "") : undefined
-  };
-};
 
 const findDepositTransactions = (transactions: Transaction[], depositId: string) => {
   const group = transactions.filter((transaction) => !transaction.deletedAt && transaction.type === "income" && transaction.depositGroupId === depositId);
@@ -222,7 +206,7 @@ app.post("/api/categories/:id/merge", (req, res) => {
       if (budget.scope !== "category" || budget.categoryId !== sourceId || budget.deletedAt) return;
 
       const duplicate = draft.budgets.find(
-        (item) => item.id !== budget.id && !item.deletedAt && item.scope === "category" && item.categoryId === targetId && item.period === budget.period
+        (item) => item.id !== budget.id && !item.deletedAt && item.scope === "category" && item.categoryId === targetId && item.planId === budget.planId
       );
       if (duplicate) {
         duplicate.amount = Number((duplicate.amount + budget.amount).toFixed(2));
@@ -539,62 +523,24 @@ app.delete("/api/transfers/:id", (req, res) => {
   res.json(data);
 });
 
-app.post("/api/budgets", (req, res) => {
-  const timestamp = now();
-  const scopedFields = scopedBudgetFieldsFromBody(req.body);
-  const budget: Budget = {
-    id: id(),
-    ...scopedFields,
-    period: String(req.body.period || new Date().toISOString().slice(0, 7)),
-    amount: requireNumber(req.body.amount),
-    notes: String(req.body.notes || ""),
-    active: req.body.active !== false,
-    createdAt: timestamp,
-    updatedAt: timestamp
-  };
-  const data = store.update((draft) => {
-    const existing = draft.budgets.find(
-      (item) =>
-        item.scope === budget.scope &&
-        item.period === budget.period &&
-        !item.deletedAt &&
-        (budget.scope === "account" ? item.accountId === budget.accountId : item.categoryId === budget.categoryId)
-    );
-    if (existing) {
-      Object.assign(existing, { ...budget, id: existing.id, createdAt: existing.createdAt, updatedAt: timestamp });
-    } else {
-      draft.budgets.push(budget);
-    }
-  });
-  res.status(201).json(data);
+app.post("/api/budget-plans", (req, res) => {
+  res.status(201).json(store.update((draft) => saveBudgetPlan(draft, req.body)));
 });
 
-app.put("/api/budgets/:id", (req, res) => {
-  const data = store.update((draft) => {
-    const index = findIndex(draft.budgets, req.params.id);
-    if (index === -1) throw new Error("Budget not found.");
-    const existing = draft.budgets[index];
-    const scopedFields = scopedBudgetFieldsFromBody(req.body, existing);
-    draft.budgets[index] = {
-      ...existing,
-      ...req.body,
-      ...scopedFields,
-      amount: requireNumber(req.body.amount, existing.amount),
-      updatedAt: now()
-    };
-  });
-  res.json(data);
+app.put("/api/budget-plans/:id", (req, res) => {
+  res.json(store.update((draft) => saveBudgetPlan(draft, req.body, req.params.id)));
 });
 
-app.delete("/api/budgets/:id", (req, res) => {
-  const timestamp = now();
-  const data = store.update((draft) => {
-    const budget = draft.budgets.find((item) => item.id === req.params.id);
-    if (!budget) throw new Error("Budget not found.");
-    budget.deletedAt = timestamp;
-    budget.updatedAt = timestamp;
-  });
-  res.json(data);
+app.delete("/api/budget-plans/:id", (req, res) => {
+  res.json(store.update((draft) => deleteBudgetPlan(draft, req.params.id)));
+});
+
+app.put("/api/budget-assignments", (req, res) => {
+  res.json(store.update((draft) => setBudgetAssignment(draft, req.body)));
+});
+
+app.delete("/api/budget-assignments/:kind/:period", (req, res) => {
+  res.json(store.update((draft) => removeBudgetAssignment(draft, req.params.kind, req.params.period)));
 });
 
 app.post("/api/recurring-rules", (req, res) => {
