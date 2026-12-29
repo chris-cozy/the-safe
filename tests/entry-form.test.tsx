@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EntryForm, type Entry } from "../src/components/EntryForm";
 import { todayIso } from "../src/shared/finance";
+import { incomeSourceInput, incomeSourceOptions } from "../src/shared/incomeSources";
 import { createEmptyData, createSeedData } from "../src/shared/seed";
 import type { AppData } from "../src/shared/types";
 
@@ -45,5 +46,34 @@ describe("Add entry", () => {
     for (const name of ["Review entry", "Tax relevant", "Reviewed", "Reconciled", "Tags"]) {
       expect(html).toContain(name);
     }
+  });
+
+  it("uses the searchable select-or-create control for income sources", () => {
+    const data = createSeedData();
+    const original = data.transactions.find((item) => item.type === "income")!;
+    const html = renderEntry(data, { kind: "transaction", original });
+    expect(html).toContain(">Income source</label>");
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('placeholder="Select or add"');
+    expect(html).toContain(`value="${original.incomeSource}"`);
+    expect(html).not.toMatch(/datalist|>Payee<\/label>/);
+  });
+
+  it("reuses income sources across accounts and split deposits while allowing new names", () => {
+    const data = createSeedData();
+    const income = data.transactions.find((item) => item.type === "income")!;
+    const options = incomeSourceOptions([
+      { ...income, incomeSource: "Main Job", depositGroupId: "split" },
+      { ...income, incomeSource: "main  JOB", accountId: "another", depositGroupId: "split" },
+      { ...income, incomeSource: "Client" },
+      { ...income, incomeSource: "Old", deletedAt: "2026-12-15" },
+      { ...income, incomeSource: "   " },
+      { ...income, type: "expense", incomeSource: "Ignore" }
+    ]);
+    expect(options.map((option) => option.name)).toEqual(["Client", "Main Job"]);
+    expect(incomeSourceInput(options, " MAIN job ")).toBe("Main Job");
+    expect(incomeSourceInput(options, " New  Client ")).toBe("New Client");
+    expect(incomeSourceInput(options, "main  JOB", "main  JOB")).toBe("main  JOB");
+    expect(incomeSourceInput(options, "")).toBe("");
   });
 });

@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, Delete, Trash2, X } from "lucide-react";
 import type { MutateFinanceData } from "../api";
 import type { AppData, Transaction, TransactionType, Transfer } from "../shared/types";
 import { currency, todayIso } from "../shared/finance";
+import { incomeSourceInput, incomeSourceOptions } from "../shared/incomeSources";
 import { describeEntry, payeeInput, supportsPayee } from "../shared/payees";
 import { ConfirmButton, Field, Modal } from "./Common";
-import { PayeeField } from "./Payees";
+import { PayeeField, SearchableNameField } from "./Payees";
 import { EntryIcon, SignedAmount, shortDate } from "./Visuals";
 
 export type Entry = { kind: "transaction"; original: Transaction } | { kind: "transfer"; original: Transfer };
@@ -84,6 +85,7 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, onClose,
   const [notes, setNotes] = useState(entry?.original.notes ?? "");
   const [tags, setTags] = useState(entry?.original.tags ?? []);
   const [incomeSource, setSource] = useState(tx?.incomeSource ?? "");
+  const sources = useMemo(() => (type === "income" ? incomeSourceOptions(data.transactions) : []), [data.transactions, type]);
   const [tax, setTax] = useState(tx?.taxRelevant ?? false);
   const [reviewed, setReviewed] = useState(tx?.reviewed ?? false);
   const [reconciled, setReconciled] = useState(tx?.reconciled ?? false);
@@ -113,7 +115,7 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, onClose,
           type,
           accountId: account,
           categoryId: category || null,
-          incomeSource: type === "income" ? incomeSource : "",
+          incomeSource: type === "income" ? incomeSourceInput(sources, incomeSource, tx?.incomeSource) : "",
           taxRelevant: tax,
           reviewed: next || reviewed,
           reconciled,
@@ -213,14 +215,7 @@ export function EntryForm({ data, mutate, entry, accountId, categoryId, onClose,
         </Field>
         {supportsPayee(type) && <PayeeField data={data} value={payee} change={setPayee} />}
         {type === "income" && (
-          <Field label="Income source">
-            <input list="sources" value={incomeSource} onChange={(e) => setSource(e.target.value)} />
-            <datalist id="sources">
-              {Array.from(new Set(data.transactions.map((t) => t.incomeSource).filter(Boolean))).map((source) => (
-                <option key={source} value={source} />
-              ))}
-            </datalist>
-          </Field>
+          <SearchableNameField label="Income source" options={sources} value={incomeSource} change={setSource} />
         )}
         {!isTransfer && (
           <Field label="Category">

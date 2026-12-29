@@ -9,11 +9,13 @@ import {
   calculateSplitAllocations,
   dashboardSummary,
   dataHistoryMonths,
+  monthlyAccountBalanceChanges,
   monthlyAccountComparison,
   monthlyCategoryComparison,
   monthlyIncome,
   monthlySpending,
-  nextTaxFilingDeadline
+  nextTaxFilingDeadline,
+  throughMonth
 } from "../src/shared/finance";
 import { findDuplicateTransactions } from "../src/shared/csv";
 
@@ -151,6 +153,61 @@ describe("financial calculations", () => {
     expect(monthlySpending(data.transactions, "2026-06")).toBe(200);
     expect(calculateSavingsRate(data.transactions, "2026-06")).toBe(80);
     expect(dashboardSummary(data, "2026-06").monthlySpending).toBe(200);
+  });
+
+  it("uses the prior closing balance even for the first visible month", () => {
+    const data = baseData();
+    data.transactions.push(
+      { ...data.transactions[0], id: "prior", date: "2026-05-31", amount: 1250 },
+      { ...data.transactions[1], id: "future", date: "2026-07-01", amount: 240 }
+    );
+    const [row] = monthlyAccountBalanceChanges(data, 1, new Date(2026, 5, 30));
+    expect(row).toEqual({
+      month: "2026-06",
+      label: "June 2026",
+      compactLabel: "Jun 2026",
+      accountTotals: { a: 720, b: 600 },
+      total: 1320
+    });
+    const before = throughMonth(data, "2026-05");
+    const after = throughMonth(data, "2026-06");
+    for (const account of data.accounts) {
+      const opening = calculateAccountBalance(account, before.transactions, before.transfers);
+      const closing = calculateAccountBalance(account, after.transactions, after.transfers);
+      expect(row.accountTotals[account.id]).toBe(closing - opening);
+    }
+    expect(row.total).toBe(calculateNetWorth(after) - calculateNetWorth(before));
+  });
+
+  it("cancels internal transfers through archived accounts and fills empty months across a year boundary", () => {
+    const data = baseData();
+    data.accounts[1].archived = true;
+    data.transactions = [];
+    const [transfer] = data.transfers;
+    data.transfers = [
+      { ...transfer, date: "2026-12-31", amount: 20.15 },
+      { ...transfer, id: "return", date: "2027-02-01", sourceAccountId: "b", destinationAccountId: "a", amount: 8.35, status: "reconciled" }
+    ];
+    const rows = monthlyAccountBalanceChanges(data, 3, new Date(2027, 1, 28));
+    expect(rows.map((row) => row.month)).toEqual(["2026-12", "2027-01", "2027-02"]);
+    expect(rows.map((row) => row.accountTotals)).toEqual([{ a: -20.15, b: 20.15 }, { a: 0, b: 0 }, { a: 8.35, b: -8.35 }]);
+    expect(rows.map((row) => row.total)).toEqual([0, 0, 0]);
+  });
+
+  it("handles signed cent amounts and ignores deleted transactions and transfers", () => {
+    const data = baseData();
+    const deletedAt = "2026-06-20T00:00:00Z";
+    const adjustment = data.transactions[3];
+    data.transactions = [
+      { ...adjustment, amount: 0.1 },
+      { ...adjustment, id: "increase", amount: 0.2 },
+      { ...adjustment, id: "decrease", accountId: "b", amount: -0.31 },
+      { ...data.transactions[0], deletedAt }
+    ];
+    data.transfers[0].deletedAt = deletedAt;
+    const [row] = monthlyAccountBalanceChanges(data, 1, new Date(2026, 5, 30));
+    expect(row.accountTotals).toEqual({ a: 0.3, b: -0.31 });
+    expect(row.total).toBe(-0.01);
   });
 
   it("counts only expense transactions against budgets", () => {

@@ -1269,7 +1269,7 @@ body:has(dialog[open]) {
   .entry-types + .entry-fields {
     gap: 11px;
   }
-  .entry-types + .entry-fields :is(.combobox, .field:has(input[list]), .field:has(textarea)) {
+  .entry-types + .entry-fields :is(.combobox, .field:has(textarea)) {
     grid-column: 1/-1;
   }
   .entry-types + .entry-fields[data-type="transfer"] .field:has(textarea) {
@@ -1506,17 +1506,43 @@ body:has(dialog[open]) {
   background: var(--tint);
 }
 .monthly-note-cell {
-  min-width: 225px;
+  width: 30%;
+  min-width: clamp(192px, 24vw, 340px);
 }
-.monthly-note-cell textarea {
-  vertical-align: middle;
-  width: calc(100% - 44px);
-  font-size: 0.86rem;
+.monthly-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.monthly-note span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.monthly-note .text-btn {
+  min-height: 30px;
+  flex-shrink: 0;
+}
+.monthly-note-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  white-space: normal;
+}
+.monthly-note-editor textarea {
   padding: 8px;
-  resize: vertical;
+  outline-offset: -2px;
+}
+.monthly-note-editor .button-row {
+  gap: 6px;
 }
 .monthly-comparison-table-wrap {
-  max-height: 440px;
+  max-height: 640px;
+}
+.view-trends .recharts-bar-cursor,
+.view-trends .recharts-rectangle.recharts-tooltip-cursor {
+  fill: var(--tint);
 }
 .monthly-comparison-table-wrap th {
   position: sticky;
@@ -1527,6 +1553,29 @@ body:has(dialog[open]) {
 .monthly-comparison-table-wrap td {
   white-space: nowrap;
   padding-block: 9px;
+}
+.monthly-comparison-table-wrap tr > :first-child {
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+}
+.monthly-comparison-table-wrap th:first-child {
+  z-index: 2;
+}
+.balance-change-caption {
+  margin: -5px 0 12px;
+}
+.balance-changes td:last-child {
+  font-weight: 700;
+}
+@media (min-width: 771px) {
+  .balance-changes tr > :last-child {
+    border-left: 1px solid var(--line);
+    padding-left: 18px;
+  }
+  .trends-charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .trends-category-table-wrap {
   max-height: 250px;
@@ -1999,6 +2048,24 @@ body:has(dialog[open]) {
   }
   table[data-responsive] td:first-child strong {
     font-size: 1.09rem;
+  }
+  .monthly-comparison-table-wrap table[data-responsive] tbody {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+  .monthly-comparison-table-wrap table[data-responsive] tr {
+    border: none;
+    border-top: 1px solid var(--line);
+  }
+  .monthly-comparison-table-wrap table[data-responsive] td:first-child {
+    position: static;
+  }
+  .monthly-comparison-table-wrap table[data-responsive] .monthly-note-cell {
+    width: auto;
+    grid-column: 1/-1;
+  }
+  .monthly-comparison-table-wrap {
+    max-height: min(68dvh, 640px);
   }
   table[data-responsive] td.actions-cell {
     display: flex;

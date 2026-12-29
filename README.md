@@ -185,7 +185,7 @@ In **Budgets**, select a month and choose **New budget**. Name the budget and ad
 - Review entries one at a time and choose 10, 50, or 100 rows per page. Charts use all matching entries.
 - Assign payees to expenses and refunds individually, by page, or across all matches. Preview description changes before optionally removing a matching payee prefix.
 - Add, rename, search, and merge payees in Settings
-- Add income, expenses, refunds, adjustments, investment contributions, and transfers with the last entry's date prefilled
+- Use Add entry on Transactions to record income, expenses, refunds, adjustments, investment contributions, and transfers. The last entry's date is prefilled. Search for an existing income source or create one when saving income.
 - Preview and save split deposits with fixed amounts or percentages across accounts
 - Track income source, deposit group metadata, source totals by date range, and all-time source totals
 - Keep transfers out of income, spending, and savings-rate calculations
@@ -195,7 +195,8 @@ In **Budgets**, select a month and choose **New budget**. Name the budget and ad
 - Create recurring rules with fixed or percentage account allocations
 - Preserve recurring rule version snapshots when future rule amounts or allocations change
 - See active monthly expense rules, billing dates, and the combined total in Monthly Subscriptions
-- Explore projections in Trends and choose which categories appear in Monthly Category Comparison
+- Compare monthly spending by category and account in Trends, edit monthly notes, and select a month for Spending by Category
+- See monthly balance changes across all accounts, including archived accounts. Internal transfers cancel in Total Change. Overview uses only active accounts for net worth.
 - Reconcile accounts by month
 - View dashboard cards, trend insights, net worth charts, cash flow charts, spending charts, and tax summaries
 - Export transactions to CSV, including payee, income source and deposit group metadata

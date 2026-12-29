@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { monthKey } from "./shared/finance";
 import { Modal, MonthPicker } from "./components/Common";
-import { EntryForm } from "./components/EntryForm";
 import { useFinanceData } from "./hooks/useFinanceData";
 import { Dashboard } from "./components/Dashboard";
 import { AccountsScreen } from "./components/AccountsScreen";
@@ -160,12 +159,6 @@ export const App = () => {
             <span className="page-title">{title}</span>
           </h1>
           {view === "dashboard" && <MonthPicker value={period} onChange={setPeriod} />}
-          {view !== "transactions" && (
-            <button className="button primary global-add" onClick={() => setAdd(true)}>
-              <Plus size={19} />
-              Add entry
-            </button>
-          )}
         </header>
         {error && (
           <div role="alert">
@@ -210,9 +203,11 @@ export const App = () => {
           <CreditCard />
           Activity
         </button>
-        <button className="quick-add" aria-label="Add entry" onClick={() => setAdd(true)}>
-          <Plus />
-        </button>
+        {view === "transactions" && (
+          <button className="quick-add" aria-label="Add entry" onClick={() => setAdd(true)}>
+            <Plus />
+          </button>
+        )}
         <button aria-pressed={sections[1].views.some(([id]) => id === view)} onClick={() => setMenu("Plan")}>
           <BarChart3 />
           Plan
@@ -244,7 +239,6 @@ export const App = () => {
           )}
         </Modal>
       )}
-      {add && view !== "transactions" && <EntryForm {...props} onClose={() => setAdd(false)} />}
     </div>
   );
 };

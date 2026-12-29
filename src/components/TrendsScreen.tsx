@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Save, X, ChevronDown, Search } from "lucide-react";
+import { X, ChevronDown, Search } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { MutateFinanceData } from "../api";
 import type { AppData } from "../shared/types";
@@ -8,14 +8,15 @@ import {
   dataHistoryMonths,
   monthKey,
   monthlyCashFlow,
+  monthlyAccountBalanceChanges,
   monthlyAccountComparison,
   monthlyCategoryComparison,
   netWorthTimeline,
-  recurringPreview,
   spendingByCategory,
   taxRelevantTransactions
 } from "../shared/finance";
-import { AsyncButton, EmptyState, Field, MetricCard, Panel } from "./Common";
+import { EmptyState, Field, MetricCard, Panel } from "./Common";
+import { MonthlyNote } from "./MonthlyNote";
 
 const fallbackCategoryColors = ["#22d3ee", "#f59e0b", "#f472b6", "#60a5fa", "#34d399", "#fb7185", "#a78bfa", "#2dd4bf"];
 const fallbackAccountColors = ["#60a5fa", "#34d399", "#f59e0b", "#f472b6", "#22d3ee", "#fb7185", "#a78bfa", "#2dd4bf"];
@@ -78,7 +79,6 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
   const [accountSelectionInitialized, setAccountSelectionInitialized] = useState(() =>
     Array.isArray(initialPreferences.selectedAccountIds)
   );
-  const [reviewDrafts, setReviewDrafts] = useState<Record<string, string>>({});
   const [period, setPeriod] = useState(() => initialPreferences.period ?? monthKey(new Date()));
   const historyMonths = useMemo(() => dataHistoryMonths(data), [data]);
   const trendMonths = trendRange === "all" ? historyMonths : Number(trendRange);
@@ -161,21 +161,10 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
     () => new Map((data.monthlyReviews ?? []).filter((review) => !review.deletedAt).map((review) => [review.month, review.notes])),
     [data.monthlyReviews]
   );
-  const taxTotal = taxRelevantTransactions(data, new Date(`${period}-01T00:00:00`).getFullYear()).reduce(
-    (sum, transaction) => sum + transaction.amount,
-    0
-  );
-  const projections = useMemo(() => {
-    const totals = new Map<string, number>();
-    for (const item of recurringPreview(data.recurringRules, 90)) {
-      const accountId = item.destinationAccountId || item.accountId || "unassigned";
-      totals.set(accountId, (totals.get(accountId) ?? 0) + item.amount);
-    }
-    return Array.from(totals.entries()).map(([accountId, amount]) => ({
-      account: data.accounts.find((item) => item.id === accountId)?.name ?? "Unassigned",
-      amount: Number(amount.toFixed(2))
-    }));
-  }, [data]);
+  const taxYear = new Date().getFullYear();
+  const taxTotal = taxRelevantTransactions(data, taxYear).reduce((sum, transaction) => sum + transaction.amount, 0);
+  const balanceAccounts = data.accounts.filter((account) => !account.deletedAt);
+  const balanceRows = useMemo(() => monthlyAccountBalanceChanges(data, comparisonMonths), [data, comparisonMonths]);
 
   const incomeTotal = cashFlow.reduce((sum, item) => sum + item.income, 0);
   const spendingTotal = cashFlow.reduce((sum, item) => sum + item.spending, 0);
@@ -205,16 +194,6 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
       return retained.length === current.length ? current : retained;
     });
   }, [accountSelectionInitialized, comparableAccounts, defaultComparisonAccountIds]);
-
-  useEffect(() => {
-    setReviewDrafts((current) => {
-      const next = { ...current };
-      comparisonRows.forEach((row) => {
-        next[row.month] ??= reviewNotesByMonth.get(row.month) ?? "";
-      });
-      return next;
-    });
-  }, [comparisonRows, reviewNotesByMonth]);
 
   useEffect(() => {
     if (!categorySelectionInitialized || !accountSelectionInitialized) return;
@@ -252,11 +231,28 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
     );
   };
 
-  const saveMonthlyReview = (month: string) =>
-    mutate("/api/monthly-reviews", {
-      method: "POST",
-      body: JSON.stringify({ month, notes: reviewDrafts[month] ?? "" })
-    });
+  const comparisonRangePicker = (
+    <Field label="Comparison Range">
+      <select value={comparisonRange} onChange={(event) => setComparisonRange(event.target.value as RangeSelection)}>
+        <option value="3">Last 3 months</option>
+        <option value="6">Last 6 months</option>
+        <option value="12">Last 12 months</option>
+        <option value="18">Last 18 months</option>
+        <option value="all">All History</option>
+      </select>
+    </Field>
+  );
+  const comparisonControls = (
+    <div className="monthly-comparison-actions">
+      {comparisonRangePicker}
+      <Field label="Graph Type">
+        <select value={comparisonChartType} onChange={(event) => setComparisonChartType(event.target.value as ComparisonChartType)}>
+          <option value="bar">Bars</option>
+          <option value="line">Lines</option>
+        </select>
+      </Field>
+    </div>
+  );
 
   return (
     <div className="screen-stack">
@@ -270,41 +266,16 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
             <option value="all">All History</option>
           </select>
         </Field>
-        <Field label="Category Month">
-          <input type="month" value={period} onChange={(event) => setPeriod(event.target.value)} />
-        </Field>
       </div>
 
       <div className="metric-grid">
         <MetricCard label="Range income" value={incomeTotal} tone="green" />
         <MetricCard label="Range spending" value={spendingTotal} tone="amber" />
         <MetricCard label="Net cash flow" value={incomeTotal - spendingTotal} tone="teal" />
-        <MetricCard label="Tax-marked total" value={taxTotal} tone="magenta" />
+        <MetricCard label={`Tax-marked total (${taxYear})`} value={taxTotal} tone="magenta" />
       </div>
 
-      <Panel
-        title="Monthly Category Comparison"
-        className="monthly-comparison-panel"
-        action={
-          <div className="monthly-comparison-actions">
-            <Field label="Comparison Range">
-              <select value={comparisonRange} onChange={(event) => setComparisonRange(event.target.value as RangeSelection)}>
-                <option value="3">Last 3 months</option>
-                <option value="6">Last 6 months</option>
-                <option value="12">Last 12 months</option>
-                <option value="18">Last 18 months</option>
-                <option value="all">All History</option>
-              </select>
-            </Field>
-            <Field label="Graph Type">
-              <select value={comparisonChartType} onChange={(event) => setComparisonChartType(event.target.value as ComparisonChartType)}>
-                <option value="bar">Bars</option>
-                <option value="line">Lines</option>
-              </select>
-            </Field>
-          </div>
-        }
-      >
+      <Panel title="Monthly Category Comparison" className="monthly-comparison-panel" action={comparisonControls}>
         <div className="monthly-comparison-layout">
           <div className="category-tools">
             <div
@@ -471,7 +442,7 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
           </div>
 
           <div className="table-wrap monthly-comparison-table-wrap">
-            <table className="monthly-comparison-table">
+            <table data-responsive="true" aria-label="Monthly Category Comparison" className="monthly-comparison-table">
               <thead>
                 <tr>
                   <th>Month</th>
@@ -481,51 +452,35 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                     </th>
                   ))}
                   <th className="numeric">Total</th>
-                  <th className="numeric">MoM</th>
-                  <th>Monthly Notes</th>
+                  <th className="monthly-note-cell">Monthly Notes</th>
                 </tr>
               </thead>
               <tbody>
-                {comparisonRows.map((row, index) => {
-                  const previous = comparisonRows[index - 1];
-                  const delta = previous ? Number((row.total - previous.total).toFixed(2)) : 0;
-                  return (
-                    <tr key={row.month}>
-                      <td>
-                        <strong>{row.label}</strong>
+                {comparisonRows.map((row) => (
+                  <tr key={row.month}>
+                    <td>
+                      <strong>{row.label}</strong>
+                    </td>
+                    {selectedCategoryIds.map((categoryId) => (
+                      <td className="numeric" key={categoryId} data-label={categoryById.get(categoryId)?.name ?? "Category"}>
+                        {currency(row.categoryTotals[categoryId] ?? 0)}
                       </td>
-                      {selectedCategoryIds.map((categoryId) => (
-                        <td className="numeric" key={categoryId}>
-                          {currency(row.categoryTotals[categoryId] ?? 0)}
-                        </td>
-                      ))}
-                      <td className="numeric">{currency(row.total)}</td>
-                      <td className={`numeric monthly-delta ${delta > 0 ? "up" : delta < 0 ? "down" : ""}`}>{formatDelta(delta)}</td>
-                      <td className="monthly-note-cell">
-                        <textarea
-                          rows={2}
-                          value={reviewDrafts[row.month] ?? reviewNotesByMonth.get(row.month) ?? ""}
-                          onChange={(event) => setReviewDrafts((current) => ({ ...current, [row.month]: event.target.value }))}
-                        />
-                        <AsyncButton
-                          className="icon-button"
-                          onClick={() => saveMonthlyReview(row.month)}
-                          title={`Save note for ${row.label}`}
-                          aria-label={`Save note for ${row.label}`}
-                        >
-                          <Save size={15} />
-                        </AsyncButton>
-                      </td>
-                    </tr>
-                  );
-                })}
+                    ))}
+                    <td className="numeric" data-label="Total">
+                      {currency(row.total)}
+                    </td>
+                    <td className="monthly-note-cell" data-label="Monthly Notes">
+                      <MonthlyNote month={row.month} label={row.label} notes={reviewNotesByMonth.get(row.month) ?? ""} mutate={mutate} />
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         </div>
       </Panel>
 
-      <Panel title="Monthly Account Comparison" className="monthly-comparison-panel">
+      <Panel title="Monthly Spending by Account" className="monthly-comparison-panel" action={comparisonControls}>
         <div className="monthly-comparison-layout">
           <div className="monthly-category-selector" aria-label="Comparison accounts">
             {comparableAccounts.map((account) => {
@@ -622,7 +577,7 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
           </div>
 
           <div className="table-wrap monthly-comparison-table-wrap">
-            <table className="monthly-account-comparison-table">
+            <table data-responsive="true" aria-label="Monthly Spending by Account" className="monthly-account-comparison-table">
               <thead>
                 <tr>
                   <th>Month</th>
@@ -645,12 +600,16 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
                         <strong>{row.label}</strong>
                       </td>
                       {selectedAccountIds.map((accountId) => (
-                        <td className="numeric" key={accountId}>
+                        <td className="numeric" key={accountId} data-label={accountById.get(accountId)?.name ?? "Account"}>
                           {currency(row.accountTotals[accountId] ?? 0)}
                         </td>
                       ))}
-                      <td className="numeric">{currency(row.total)}</td>
-                      <td className={`numeric monthly-delta ${delta > 0 ? "up" : delta < 0 ? "down" : ""}`}>{formatDelta(delta)}</td>
+                      <td className="numeric" data-label="Total">
+                        {currency(row.total)}
+                      </td>
+                      <td data-label="MoM" className={`numeric monthly-delta ${delta > 0 ? "up" : delta < 0 ? "down" : ""}`}>
+                        {formatDelta(delta)}
+                      </td>
                     </tr>
                   );
                 })}
@@ -660,7 +619,55 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
         </div>
       </Panel>
 
-      <div className="dashboard-grid">
+      <Panel title="Monthly Account Balance Changes" className="monthly-comparison-panel" action={comparisonRangePicker}>
+        {balanceAccounts.length ? (
+          <>
+            <p className="muted balance-change-caption">
+              Change since the previous month’s closing balance. Transfers between accounts cancel out in the total.
+              {balanceAccounts.some((account) => account.archived) && " This table includes archived accounts."}
+            </p>
+            <div className="table-wrap monthly-comparison-table-wrap">
+              <table data-responsive="true" aria-label="Monthly Account Balance Changes" className="balance-changes">
+                <thead>
+                  <tr>
+                    <th scope="col">Month</th>
+                    {balanceAccounts.map((account) => (
+                      <th scope="col" className="numeric" key={account.id}>
+                        {account.name}
+                        {account.archived && " (archived)"}
+                      </th>
+                    ))}
+                    <th scope="col" className="numeric">
+                      Total Change
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {balanceRows.map((row) => (
+                    <tr key={row.month}>
+                      <td>
+                        <strong>{row.label}</strong>
+                      </td>
+                      {balanceAccounts.map((account) => (
+                        <BalanceChange
+                          key={account.id}
+                          label={account.name + (account.archived ? " (archived)" : "")}
+                          value={row.accountTotals[account.id]}
+                        />
+                      ))}
+                      <BalanceChange label="Total Change" value={row.total} />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <EmptyState title="No accounts yet" detail="Add an account to track monthly balance changes." />
+        )}
+      </Panel>
+
+      <div className="dashboard-grid trends-charts">
         <Panel title="Net Worth Trend" className="span-full trends-net-worth-panel">
           <div className="chart-box trends-net-worth-chart">
             <ResponsiveContainer width="100%" height={320}>
@@ -699,7 +706,7 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
           </div>
         </Panel>
 
-        <Panel title="Income Vs Spending" className="span-2">
+        <Panel title="Income Vs Spending" className="span-full">
           <div className="chart-box">
             <ResponsiveContainer width="100%" height={270}>
               <BarChart data={cashFlow}>
@@ -734,7 +741,16 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
           </div>
         </Panel>
 
-        <Panel title="Spending by Category" className="trends-category-panel">
+        <Panel
+          title="Spending by Category"
+          className="trends-category-panel"
+          action={
+            <Field label="Category Month">
+              <input type="month" value={period} onChange={(event) => event.target.value && setPeriod(event.target.value)} />
+            </Field>
+          }
+        >
+          {!spending.length && <EmptyState title="No spending" detail="No expenses recorded for this month." />}
           <div className="table-wrap trends-category-table-wrap">
             <table className="trends-category-table">
               <colgroup>
@@ -752,24 +768,16 @@ export const TrendsScreen = ({ data, mutate }: { data: AppData; mutate: MutateFi
             </table>
           </div>
         </Panel>
-
-        <Panel title="Projected Recurring Balances" className="span-2">
-          <div className="chart-box compact">
-            <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={projections} margin={{ top: 8, right: 22, left: 6, bottom: 4 }}>
-                <CartesianGrid stroke="#24303d" />
-                <XAxis dataKey="account" stroke="#8ea3b8" />
-                <YAxis stroke="#8ea3b8" />
-                <Tooltip
-                  formatter={(value) => currency(Number(value))}
-                  contentStyle={{ background: "#0c1118", border: "1px solid #263447" }}
-                />
-                <Bar dataKey="amount" fill="#60a5fa" radius={[4, 4, 0, 0]} barSize={48} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Panel>
       </div>
     </div>
   );
 };
+
+function BalanceChange({ label, value }: { label: string; value: number }) {
+  const tone = value > 0 ? "positive" : value < 0 ? "negative" : "";
+  return (
+    <td data-label={label} className={`numeric ${tone}`}>
+      {formatDelta(value)}
+    </td>
+  );
+}

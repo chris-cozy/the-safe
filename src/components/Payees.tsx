@@ -9,11 +9,25 @@ import { Field, Modal, Panel } from "./Common";
 type Props = { data: AppData; mutate: MutateFinanceData };
 
 export function PayeeField({ data, value, change }: { data: AppData; value: string; change: (name: string) => void }) {
+  return <SearchableNameField label="Payee" options={data.payees} value={value} change={change} />;
+}
+
+export function SearchableNameField({
+  label,
+  options,
+  value,
+  change
+}: {
+  label: string;
+  options: { id: string; name: string }[];
+  value: string;
+  change: (name: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(-1);
   const list = useId();
   const query = nameKey(value);
-  const matched = data.payees.filter((p) => nameKey(p.name).includes(query));
+  const matched = options.filter((option) => nameKey(option.name).includes(query));
   const create = query !== "" && !matched.some((p) => nameKey(p.name) === query);
   const choose = (name: string) => {
     change(name);
@@ -31,7 +45,7 @@ export function PayeeField({ data, value, change }: { data: AppData; value: stri
         if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
       }}
     >
-      <label htmlFor={list + "input"}>Payee</label>
+      <label htmlFor={list + "input"}>{label}</label>
       <div className="input-icon">
         <input
           id={list + "input"}
@@ -63,7 +77,7 @@ export function PayeeField({ data, value, change }: { data: AppData; value: stri
             }
             if (e.key === "Enter" && open) {
               e.preventDefault();
-              choose(matched[index]?.name ?? value);
+              choose(matched[index]?.name ?? cleanName(value));
             }
           }}
         />
@@ -100,7 +114,7 @@ export function PayeeField({ data, value, change }: { data: AppData; value: stri
               Create “{cleanName(value)}” on save
             </button>
           )}
-          {!matched.length && !create && <small>Enter a name to save a new payee.</small>}
+          {!matched.length && !create && <small>Enter a name to save a new {label.toLowerCase()}.</small>}
         </div>
       )}
     </div>

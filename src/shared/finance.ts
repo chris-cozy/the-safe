@@ -306,47 +306,61 @@ export const monthlyAccountComparison = (
   accountIds: string[],
   months = 12,
   endDate = new Date()
+): MonthlyAccountComparisonRow[] => monthlyAccountRows(data, accountIds, months, endDate, "spending");
+
+export const monthlyAccountBalanceChanges = (
+  data: AppData,
+  months = 12,
+  endDate = new Date()
 ): MonthlyAccountComparisonRow[] => {
+  // Keep archived accounts so both sides of historical transfers still cancel.
+  const accountIds = data.accounts.filter((account) => !account.deletedAt).map((account) => account.id);
+  return monthlyAccountRows(data, accountIds, months, endDate, "balanceChange");
+};
+
+function monthlyAccountRows(
+  data: AppData,
+  accountIds: string[],
+  months: number,
+  endDate: Date,
+  measure: "spending" | "balanceChange"
+): MonthlyAccountComparisonRow[] {
   const selectedAccountIds = Array.from(new Set(accountIds.filter(Boolean)));
-  const selectedSet = new Set(selectedAccountIds);
   const monthCount = Math.max(1, Math.floor(months));
-  const rows = Array.from({ length: monthCount }, (_, index) => {
-    const date = new Date(endDate.getFullYear(), endDate.getMonth() - (monthCount - 1 - index), 1);
-    const period = monthKey(date);
-    return {
-      month: period,
-      label: friendlyMonthLabel(period),
-      compactLabel: compactMonthLabel(period),
-      accountTotals: Object.fromEntries(selectedAccountIds.map((accountId) => [accountId, 0])),
-      total: 0
-    };
-  });
+  const byMonth = new Map<string, Map<string, number>>();
+  for (let offset = monthCount - 1; offset >= 0; offset--) {
+    const month = monthKey(new Date(endDate.getFullYear(), endDate.getMonth() - offset, 1));
+    byMonth.set(month, new Map(selectedAccountIds.map((id) => [id, 0])));
+  }
+  const add = (date: string, accountId: string, amountCents: number) => {
+    const totals = byMonth.get(date.slice(0, 7));
+    if (totals?.has(accountId)) totals.set(accountId, (totals.get(accountId) ?? 0) + amountCents);
+  };
 
-  const rowByMonth = new Map(rows.map((row) => [row.month, row]));
-  const accountTotalsCents = new Map<string, number>();
-  const monthTotalsCents = new Map<string, number>();
-
+  // Subtracting consecutive closing balances cancels the opening balance and all prior activity.
   for (const transaction of data.transactions) {
-    if (transaction.type !== "expense" || !selectedSet.has(transaction.accountId)) continue;
-    const period = monthKey(transaction.date);
-    if (!rowByMonth.has(period)) continue;
-    const key = `${period}:${transaction.accountId}`;
-    const amountCents = cents(Math.abs(transaction.amount));
-    accountTotalsCents.set(key, (accountTotalsCents.get(key) ?? 0) + amountCents);
-    monthTotalsCents.set(period, (monthTotalsCents.get(period) ?? 0) + amountCents);
+    if (transaction.deletedAt) continue;
+    if (measure === "spending" && transaction.type !== "expense") continue;
+    const amount = measure === "spending" ? Math.abs(transaction.amount) : signedTransactionAmount(transaction);
+    add(transaction.date, transaction.accountId, cents(amount));
+  }
+  if (measure === "balanceChange") {
+    for (const transfer of data.transfers) {
+      if (transfer.deletedAt) continue;
+      const amount = cents(transfer.amount);
+      add(transfer.date, transfer.sourceAccountId, -amount);
+      add(transfer.date, transfer.destinationAccountId, amount);
+    }
   }
 
-  return rows.map((row) => {
-    const accountTotals = Object.fromEntries(
-      selectedAccountIds.map((accountId) => [accountId, money(accountTotalsCents.get(`${row.month}:${accountId}`) ?? 0)])
-    );
-    return {
-      ...row,
-      accountTotals,
-      total: money(monthTotalsCents.get(row.month) ?? 0)
-    };
-  });
-};
+  return Array.from(byMonth, ([month, totals]) => ({
+    month,
+    label: friendlyMonthLabel(month),
+    compactLabel: compactMonthLabel(month),
+    accountTotals: Object.fromEntries(Array.from(totals, ([id, amount]) => [id, money(amount)])),
+    total: money(Array.from(totals.values()).reduce((sum, amount) => sum + amount, 0))
+  }));
+}
 
 export type AllocationCalculationInput = {
   destinationAccountId: string;
@@ -521,6 +535,18 @@ export const recurringPreview = (rules: RecurringRule[], horizonDays = 90): Recu
   }
 
   return items.sort((a, b) => a.date.localeCompare(b.date));
+};
+
+export const projectedRecurringBalances = (data: AppData, horizonDays = 90) => {
+  const totals = new Map<string, number>();
+  for (const item of recurringPreview(data.recurringRules, horizonDays)) {
+    const accountId = item.destinationAccountId || item.accountId || "unassigned";
+    totals.set(accountId, (totals.get(accountId) ?? 0) + cents(item.amount));
+  }
+  return Array.from(totals, ([accountId, amount]) => ({
+    account: data.accounts.find((item) => item.id === accountId)?.name ?? "Unassigned",
+    amount: money(amount)
+  }));
 };
 
 export const taxRelevantTransactions = (data: AppData, year: number) =>
