@@ -23,7 +23,11 @@ export function SubscriptionRecommendations({ data, review, mutate, onAdd }: Pro
   return (
     <Panel title="Subscription recommendations" action={<StatusPill>{friendlyMonthLabel(review.period)}</StatusPill>}>
       {review.items.length === 0 ? (
-        <p className="muted">No recommendations to review. Tag expenses and monthly rules with “Subscription” to track them here.</p>
+        <p className="muted">
+          {review.expenseCount
+            ? `Found ${review.expenseCount} subscription ${review.expenseCount === 1 ? "expense" : "expenses"}. No recommendations to review.`
+            : "No subscription expenses found. Choose “Subscriptions” or “Subscription” as the category for expenses and monthly rules."}
+        </p>
       ) : (
         <ul className="subscription-recommendations">
           {review.items.map((item) => {

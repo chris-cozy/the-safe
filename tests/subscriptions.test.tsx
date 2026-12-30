@@ -9,17 +9,17 @@ import type { RecurringRule, Transaction } from "../src/shared/types";
 const rule: RecurringRule = {
   id: "music", name: "Music plan", payeeId: "merchant", accountId: "card", transactionType: "expense",
   startDate: "2024-01-31", frequency: "monthly", amount: 9.99, active: true, notes: "",
-  allocationRules: [], tags: ["sub"], updatedAt: "2024-01-01"
+  allocationRules: [], categoryId: "sub", tags: [], updatedAt: "2024-01-01"
 };
 const charge: Transaction = {
   id: "payment", date: "2025-12-30", payeeId: "merchant", accountId: "card", type: "expense", amount: 11.99,
-  tags: ["sub"], notes: "Annual sale", taxRelevant: false, reviewed: true, reconciled: false, updatedAt: "2025-12-30"
+  categoryId: "sub", tags: [], notes: "Annual sale", taxRelevant: false, reviewed: true, reconciled: false, updatedAt: "2025-12-30"
 };
 
 const ledger = (transactions: Transaction[], recurringRules: RecurringRule[] = [rule]) => ({
   ...createEmptyData(),
   payees: [{ id: "merchant", name: "Studio" }],
-  tags: [{ id: "sub", name: "  SUBSCRIPTION " }],
+  categories: [{ id: "sub", name: "Subscriptions", type: "expense" as const, color: "#fff", archived: false }],
   transactions,
   recurringRules
 });
@@ -27,7 +27,7 @@ const review = (transactions: Transaction[], rules?: RecurringRule[]) =>
   subscriptionRecommendations(ledger(transactions, rules), "2026-01").items;
 
 describe("Subscription recommendations", () => {
-  it("uses the last full calendar month across a year boundary and only tagged, live expenses for additions", () => {
+  it("uses the last full calendar month across a year boundary and only live expenses in the subscription category", () => {
     const data = ledger([
       charge,
       { ...charge, id: "income", type: "income", payeeId: undefined },
@@ -35,15 +35,40 @@ describe("Subscription recommendations", () => {
       { ...charge, id: "older", date: "2025-11-30", accountId: "other" },
       { ...charge, id: "current", date: "2026-01-01", accountId: "other" },
       { ...charge, id: "refund", type: "refund", accountId: "other" },
-      { ...charge, id: "untagged", tags: [], accountId: "other" }
+      { ...charge, id: "uncategorized", categoryId: undefined, accountId: "other" }
     ], []);
     expect(subscriptionRecommendations(data, "2026-01")).toEqual({
       period: "2025-12",
+      expenseCount: 1,
       items: [{ kind: "add", id: "2025-12:add:payment", name: "Studio", charge }]
     });
   });
 
-  it("deduplicates a merchant per account and keeps the most recent tagged charge", () => {
+  it("recognizes singular category names regardless of case or surrounding whitespace and ignores tags alone", () => {
+    const data = ledger([charge], []);
+    data.categories[0].name = "  SUBSCRIPTION ";
+    expect(subscriptionRecommendations(data, "2026-01").items).toMatchObject([{ kind: "add", charge }]);
+    data.tags = [{ id: "tag", name: "Subscription" }];
+    const tagOnly = { ...charge, categoryId: undefined, tags: ["tag"] };
+    const tagOnlyRule = { ...rule, categoryId: undefined, tags: ["tag"] };
+    const suggestions = (transactions: Transaction[], recurringRules: RecurringRule[]) =>
+      subscriptionRecommendations({ ...data, transactions, recurringRules }, "2026-01").items;
+    expect(suggestions([tagOnly], [])).toEqual([]);
+    expect(suggestions([tagOnly], [rule])).toEqual([]);
+    expect(suggestions([], [tagOnlyRule])).toEqual([]);
+  });
+
+  it("distinguishes matching expenses from an empty month when no recommendations are pending", () => {
+    const render = (transactions: Transaction[]) => {
+      const data = ledger(transactions, [{ ...rule, amount: charge.amount }]);
+      const review = subscriptionRecommendations(data, "2026-01");
+      return renderToStaticMarkup(<RecurringScreen data={data} mutate={vi.fn()} review={review} />);
+    };
+    expect(render([charge])).toContain("Found 1 subscription expense. No recommendations to review.");
+    expect(render([{ ...charge, categoryId: undefined }])).toContain("No subscription expenses found.");
+  });
+
+  it("deduplicates a merchant per account and keeps the most recent subscription charge", () => {
     const earlier = { ...charge, id: "early", date: "2025-12-01" };
     const other = { ...charge, id: "other", accountId: "another" };
     expect(review([earlier, other, charge], [])).toMatchObject([
@@ -70,8 +95,8 @@ describe("Subscription recommendations", () => {
     expect(review([{ ...charge, payeeId: undefined, notes: "Cloud storage" }], [])).toMatchObject([{ name: "Cloud storage" }]);
   });
 
-  it("uses untagged expenses to prevent false removals and avoids ambiguous or partial price updates", () => {
-    expect(review([{ ...charge, tags: [] }])).toEqual([]);
+  it("uses expenses outside the category to prevent false removals and avoids ambiguous or partial price updates", () => {
+    expect(review([{ ...charge, categoryId: undefined }])).toEqual([]);
     expect(review([charge, { ...charge, id: "second", amount: 22 }])).toEqual([]);
     const split = { ...rule, accountId: undefined, allocationRules: [
       { id: "line", destinationAccountId: "card", allocationType: "percentage" as const, allocationValue: 50 }
@@ -80,9 +105,9 @@ describe("Subscription recommendations", () => {
     expect(review([charge], [rule, { ...rule, id: "duplicate" }])).toEqual([]);
   });
 
-  it("only suggests disabling tagged monthly expenses due last month and still scheduled this month", () => {
+  it("only suggests disabling monthly rules in the subscription category due in both months", () => {
     const variations: Partial<RecurringRule>[] = [
-      { active: false }, { tags: [] }, { frequency: "yearly" }, { transactionType: "income" },
+      { active: false }, { categoryId: undefined }, { frequency: "yearly" }, { transactionType: "income" },
       { startDate: "2026-01-10" }, { endDate: "2026-01-15" }, { deletedAt: "2025-12-31" }
     ];
     const rules = variations.map((variation, i) => ({ ...rule, id: String(i), ...variation }));

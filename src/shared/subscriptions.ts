@@ -11,6 +11,7 @@ export type SubscriptionRecommendation =
 
 export interface SubscriptionReview {
   period: string;
+  expenseCount: number;
   items: SubscriptionRecommendation[];
 }
 
@@ -33,11 +34,12 @@ function matchesCharge(rule: RecurringRule, charge: Transaction, payees: Map<str
 export function subscriptionRecommendations(data: AppData, current = monthKey(new Date())): SubscriptionReview {
   const [year, month] = current.split("-").map(Number);
   const period = monthKey(new Date(year, month - 2, 1));
-  const tagIds = new Set(data.tags
-    .filter((tag) => !tag.deletedAt && /^subscriptions?$/.test(nameKey(tag.name)))
-    .map((tag) => tag.id));
-  if (!tagIds.size) return { period, items: [] };
-  const tagged = (entry: Transaction | RecurringRule) => entry.tags.some((id) => tagIds.has(id));
+  const categoryIds = new Set(data.categories
+    .filter((category) => !category.deletedAt && /^subscriptions?$/.test(nameKey(category.name)))
+    .map((category) => category.id));
+  if (!categoryIds.size) return { period, expenseCount: 0, items: [] };
+  const isSubscription = (entry: Transaction | RecurringRule) =>
+    entry.categoryId !== undefined && categoryIds.has(entry.categoryId);
   const payees = new Map(data.payees.map((payee) => [payee.id, payee.name]));
   const rules = data.recurringRules.filter((rule) =>
     rule.active && !rule.deletedAt && rule.transactionType === "expense" && (!rule.endDate || rule.endDate.slice(0, 7) >= period)
@@ -50,15 +52,17 @@ export function subscriptionRecommendations(data: AppData, current = monthKey(ne
   const additions = new Map<string, SuggestedSubscription>();
   const matched = new Set<string>();
   const prices = new Map<string, Transaction | null>();
+  let expenseCount = 0;
   for (const charge of charges) {
     const name = cleanName(payees.get(charge.payeeId ?? "") || charge.notes);
     const key = nameKey(name);
     const notes = nameKey(charge.notes);
     const matches = rules.filter((rule) => matchesCharge(rule, charge, payees, key, notes));
 
-    // Even an untagged charge is evidence against disabling a rule.
+    // A matching expense in any category is evidence against disabling a rule.
     for (const rule of matches) matched.add(rule.id);
-    if (!tagged(charge)) continue;
+    if (!isSubscription(charge)) continue;
+    expenseCount++;
     if (!matches.length && !charge.recurringRuleId) {
       const group = JSON.stringify([charge.accountId, key || charge.id]);
       const id = `${period}:add:${charge.id}`;
@@ -81,10 +85,10 @@ export function subscriptionRecommendations(data: AppData, current = monthKey(ne
     const charge = prices.get(rule.id);
     if (charge && cents(charge.amount) !== cents(rule.amount)) {
       items.push({ id: `${period}:price:${rule.id}`, kind: "price", rule, charge });
-    } else if (tagged(rule) && !matched.has(rule.id)) {
+    } else if (isSubscription(rule) && !matched.has(rule.id)) {
       items.push({ id: `${period}:remove:${rule.id}`, kind: "remove", rule, date });
     }
   }
 
-  return { period, items: items.filter((item) => !dismissed.has(item.id)) };
+  return { period, expenseCount, items: items.filter((item) => !dismissed.has(item.id)) };
 }

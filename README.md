@@ -178,13 +178,13 @@ In **Budgets**, select a month and choose **New budget**. Name the budget and ad
 
 ## Subscription recommendations
 
-Tag expenses and monthly expense rules with **Subscription** or **Subscriptions**. Open **Recurring** or select the recommendation count in **Overview → Monthly Subscriptions**. The review always uses the last completed calendar month, even when browsing another month on Overview.
+Set the **Category** of expenses and monthly expense rules to **Subscriptions** or **Subscription**. The separate Tags field is optional and does not affect recommendations. Open **Recurring** or select the recommendation count in **Overview → Monthly Subscriptions**. The review always uses the last completed calendar month, even when browsing another month on Overview.
 
-- **Add** opens an editable monthly rule with the latest tagged charge's payee, amount, account, category, tags, notes and billing date.
-- **Update** changes the amount on a matching monthly rule. Split allocations and conflicting tagged prices are left for manual review.
-- **Disable** asks for confirmation when a tagged monthly rule was due last month, is still scheduled this month and has no matching expense. Check that all charges have been imported before disabling a rule.
+- **Add** opens an editable monthly rule with the latest subscription charge's payee, amount, account, category, tags, notes and billing date.
+- **Update** changes the amount on a matching monthly rule. Split allocations and conflicting subscription prices are left for manual review.
+- **Disable** asks for confirmation when a monthly rule in the subscription category was due last month, is still scheduled this month and has no matching expense. Check that all charges have been imported before disabling a rule.
 
-An explicit rule link takes priority. Otherwise, The Safe matches the account and payee, using the rule name and transaction notes when payee links are missing. An untagged match prevents a removal suggestion. **Dismiss** and **Keep** hide a recommendation for that review month. No action changes recorded transactions or cancels a service with its provider.
+An explicit rule link takes priority. Otherwise, The Safe matches the account and payee, using the rule name and transaction notes when payee links are missing. A matching expense in any category prevents a removal suggestion. **Dismiss** and **Keep** hide a recommendation for that review month. No action changes recorded transactions or cancels a service with its provider.
 
 ## Implemented Workflows
 
