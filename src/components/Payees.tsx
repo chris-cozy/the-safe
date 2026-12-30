@@ -221,7 +221,7 @@ export function PayeeSettings({ data, mutate }: Props) {
           {merging && editing !== "new" ? (
             <>
               <p>
-                Move all {counts.get(editing.id) ?? 0} transactions from {name} to the selected payee and remove {name} from the list.
+                Move all {counts.get(editing.id) ?? 0} transactions and any recurring rules from {name} to the selected payee and remove {name} from the list.
               </p>
               <Field label="Keep payee">
                 <select value={target} onChange={(e) => setTarget(e.target.value)}>

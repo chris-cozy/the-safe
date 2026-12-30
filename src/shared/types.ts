@@ -138,6 +138,7 @@ export interface AllocationRule extends AuditFields {
 export interface RecurringRule extends AuditFields {
   id: string;
   name: string;
+  payeeId?: string;
   transactionType: TransactionType;
   amount: number;
   frequency: Frequency;
@@ -215,6 +216,7 @@ export interface AppData {
   budgetAssignments?: BudgetAssignment[];
   recurringRules: RecurringRule[];
   recurringRuleVersions?: RecurringRuleVersion[];
+  subscriptionDismissals?: string[];
   reconciliationRecords: ReconciliationRecord[];
   monthlyReviews: MonthlyReview[];
   settings: AppSettings;

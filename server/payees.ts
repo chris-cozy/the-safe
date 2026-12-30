@@ -40,6 +40,12 @@ export function mergePayees(data: AppData, source: string, target: string) {
       tx.updatedAt = timestamp;
     }
   }
+  for (const rule of data.recurringRules) {
+    if (rule.payeeId === source) {
+      rule.payeeId = target;
+      rule.updatedAt = timestamp;
+    }
+  }
   data.payees = data.payees.filter((p) => p.id !== source);
 }
 

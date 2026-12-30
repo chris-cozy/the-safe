@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowDownToLine,
   BarChart3,
@@ -17,6 +17,7 @@ import {
   type LucideIcon
 } from "lucide-react";
 import { monthKey } from "./shared/finance";
+import { subscriptionRecommendations } from "./shared/subscriptions";
 import { Modal, MonthPicker } from "./components/Common";
 import { useFinanceData } from "./hooks/useFinanceData";
 import { Dashboard } from "./components/Dashboard";
@@ -91,6 +92,8 @@ export const App = () => {
   const [ledgerMode, setLedgerMode] = useState<LedgerMode>("month");
   const [add, setAdd] = useState(false);
   const { data, loading, error, refresh, mutate } = useFinanceData();
+  const currentMonth = monthKey(new Date());
+  const review = useMemo(() => data && subscriptionRecommendations(data, currentMonth), [data, currentMonth]);
   const navigate = (to: ViewId, mode: LedgerMode = "month") => {
     setAdd(false);
     setView(to);
@@ -110,7 +113,7 @@ export const App = () => {
         </button>
       ));
 
-  if (!data)
+  if (!data || !review)
     return (
       <main className="boot-screen">
         <Vault size={36} />
@@ -165,14 +168,14 @@ export const App = () => {
             {error} <button onClick={refresh}>Retry</button>
           </div>
         )}
-        {view === "dashboard" && <Dashboard data={data} navigate={navigate} period={period} />}
+        {view === "dashboard" && <Dashboard data={data} navigate={navigate} period={period} review={review} />}
         {view === "accounts" && <AccountsScreen {...props} />}
         {view === "transactions" && (
           <TransactionsScreen {...props} initialPeriod={period} initialMode={ledgerMode} add={add} onAddChange={setAdd} />
         )}
         {view === "deposits" && <DepositsScreen {...props} />}
         {view === "budgets" && <BudgetsScreen {...props} initialPeriod={period} />}
-        {view === "recurring" && <RecurringScreen {...props} />}
+        {view === "recurring" && <RecurringScreen {...props} review={review} />}
         {view === "trends" && <TrendsScreen {...props} />}
         {view === "tax" && <TaxScreen {...props} />}
         {active === "import-export" && (

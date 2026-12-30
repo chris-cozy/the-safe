@@ -3,11 +3,13 @@ import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "rec
 import { ArrowRight, ArrowUpRight, ListChecks } from "lucide-react";
 import type { LedgerMode, ViewId } from "../App";
 import type { AppData } from "../shared/types";
+import type { SubscriptionReview } from "../shared/subscriptions";
 import {
   budgetForMonth,
   budgetPerformance,
   currency,
   dashboardSummary,
+  friendlyMonthLabel,
   monthlySpending,
   monthlySubscriptions,
   netWorthTimeline,
@@ -20,10 +22,12 @@ import { AccountIcon, Engraving, shortDate } from "./Visuals";
 export function Dashboard({
   data,
   period,
+  review,
   navigate
 }: {
   data: AppData;
   period: string;
+  review: SubscriptionReview;
   navigate: (view: ViewId, mode?: LedgerMode) => void;
 }) {
   const history = useMemo(() => throughMonth(data, period), [data, period]);
@@ -201,6 +205,16 @@ export function Dashboard({
           </span>
           <strong>{currency(total)}</strong>
         </div>
+        {review.items.length > 0 && (
+          <button className="review-link" onClick={() => navigate("recurring")}>
+            <ListChecks size={21} />
+            <span>
+              {review.items.length} {review.items.length === 1 ? "recommendation" : "recommendations"} to review
+              <small>Based on {friendlyMonthLabel(review.period)} expenses</small>
+            </span>
+            <ArrowRight size={18} />
+          </button>
+        )}
       </Panel>
       <Panel title="Monthly details" className="span-full">
         <div className="summary-lines">

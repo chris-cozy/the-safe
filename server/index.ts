@@ -543,6 +543,15 @@ app.delete("/api/budget-assignments/:kind/:period", (req, res) => {
   res.json(store.update((draft) => removeBudgetAssignment(draft, req.params.kind, req.params.period)));
 });
 
+const dismissSubscription = (draft: AppData, id: string) => {
+  const dismissals = (draft.subscriptionDismissals ??= []);
+  if (!dismissals.includes(id)) dismissals.push(id);
+};
+
+app.post("/api/subscription-dismissals", (req, res) => {
+  res.json(store.update((draft) => dismissSubscription(draft, req.body.id)));
+});
+
 app.post("/api/recurring-rules", (req, res) => {
   const timestamp = now();
   const ruleId = id();
@@ -573,7 +582,12 @@ app.post("/api/recurring-rules", (req, res) => {
     createdAt: timestamp,
     updatedAt: timestamp
   };
-  const data = store.update((draft) => draft.recurringRules.push(rule));
+  const data = store.update((draft) => {
+    if (rule.transactionType === "expense") rule.payeeId = resolvePayee(draft, req.body);
+    draft.recurringRules.push(rule);
+    // A user can rename the suggested rule before saving it.
+    if (req.body.recommendationId) dismissSubscription(draft, req.body.recommendationId);
+  });
   res.status(201).json(data);
 });
 
@@ -582,9 +596,11 @@ app.put("/api/recurring-rules/:id", (req, res) => {
     const index = findIndex(draft.recurringRules, req.params.id);
     if (index === -1) throw new Error("Recurring rule not found.");
     const existing = draft.recurringRules[index];
+    const { payeeName, ...fields } = req.body;
     draft.recurringRules[index] = {
       ...existing,
-      ...req.body,
+      ...fields,
+      payeeId: (fields.transactionType ?? existing.transactionType) === "expense" ? resolvePayee(draft, req.body, existing.payeeId) : undefined,
       amount: requireNumber(req.body.amount, existing.amount),
       customIntervalDays: req.body.customIntervalDays ? requireNumber(req.body.customIntervalDays) : existing.customIntervalDays,
       tags: req.body.tags === undefined ? existing.tags : safeTags(req.body.tags),

@@ -270,7 +270,7 @@ describe("SQLite local store", () => {
         id TEXT PRIMARY KEY, scope TEXT, category_id TEXT, account_id TEXT, period TEXT,
         amount_cents INTEGER, notes TEXT, active INTEGER, created_at TEXT, updated_at TEXT, deleted_at TEXT
       );
-      UPDATE schema_migrations SET version=6 WHERE version=7;
+      UPDATE schema_migrations SET version=6 WHERE version=8;
       UPDATE app_metadata SET value='6' WHERE key='schema_version';
     `);
     const insert = db.prepare("INSERT INTO budgets VALUES (?, ?, ?, ?, ?, ?, 'Limit', ?, '2026-06-01', '2026-06-03', ?)");
@@ -378,6 +378,38 @@ describe("SQLite local store", () => {
     expect(versions[1].amount).toBe(versions[0].amount + 100);
   });
 
+  it("upgrades version 7 in place and preserves subscription decisions and payee links through backup and merge", async () => {
+    const { store, LocalStore } = await import("../server/store");
+    const before = store.get({ includeDeleted: true });
+    const db = new Database(dbPath);
+    db.exec(`
+      ALTER TABLE recurring_rules DROP COLUMN payee_id;
+      DROP TABLE subscription_dismissals;
+      UPDATE schema_migrations SET version=7 WHERE version=8;
+      UPDATE app_metadata SET value='7' WHERE key='schema_version';
+    `);
+    db.close();
+    const migrated = new LocalStore();
+    expect(migrated.get({ includeDeleted: true })).toEqual(before);
+
+    const ruleId = before.recurringRules.find((rule) => rule.transactionType === "expense")!.id;
+    const saved = migrated.update((draft) => {
+      draft.recurringRules.find((rule) => rule.id === ruleId)!.payeeId = savePayee(draft, "Storage");
+      draft.subscriptionDismissals = [`2026-10:remove:${ruleId}`];
+    });
+    const merged = migrated.update((draft) => mergePayees(draft, saved.payees[0].id, savePayee(draft, "Cloud Storage")));
+    expect(merged.recurringRules.find((rule) => rule.id === ruleId)?.payeeId).toBe(merged.payees[0].id);
+    expect(merged.transactions).toEqual(before.transactions);
+    const backup = new LocalStore().get({ includeDeleted: true });
+    expect(migrated.clear().subscriptionDismissals).toEqual([]);
+    const restored = migrated.replace(backup);
+    expect(restored.subscriptionDismissals).toEqual(saved.subscriptionDismissals);
+    expect(restored.recurringRules).toEqual(merged.recurringRules);
+    expect(() => migrated.replace({ ...backup, subscriptionDismissals: ["invalid"] })).toThrow(/dismissal/);
+    expect(() => migrated.replace({ ...backup, payees: [] })).toThrow(/invalid payee/);
+    expect(migrated.replace({ ...before, subscriptionDismissals: undefined }).subscriptionDismissals).toEqual([]);
+  });
+
   it("upgrades an existing version 5 ledger without reclassifying entries", async () => {
     const { store, LocalStore } = await import("../server/store");
     const before = store.get({ includeDeleted: true });
@@ -386,12 +418,12 @@ describe("SQLite local store", () => {
       DROP INDEX idx_transaction_payee;
       ALTER TABLE transactions DROP COLUMN payee_id;
       DROP TABLE payees;
-      UPDATE schema_migrations SET version=5 WHERE version=7;
+      UPDATE schema_migrations SET version=5 WHERE version=8;
       UPDATE app_metadata SET value='5' WHERE key='schema_version';
     `);
     db.close();
     const migrated = new LocalStore().get({ includeDeleted: true });
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     expect(migrated).toEqual(before);
     expect(migrated.payees).toEqual([]);
     expect(new LocalStore().get({ includeDeleted: true })).toEqual(migrated);

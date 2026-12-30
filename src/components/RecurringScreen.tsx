@@ -4,6 +4,10 @@ import type { MutateFinanceData } from "../api";
 import { newAllocationId } from "../allocationId";
 import type { AllocationRule, AppData, Frequency, RecurringRule, TransactionType } from "../shared/types";
 import { currency, todayIso } from "../shared/finance";
+import { payeeInput } from "../shared/payees";
+import type { SuggestedSubscription, SubscriptionReview } from "../shared/subscriptions";
+import { PayeeField } from "./Payees";
+import { SubscriptionRecommendations } from "./SubscriptionRecommendations";
 import { AsyncButton, ConfirmButton, EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
 
 const frequencies: Frequency[] = ["weekly", "bi-weekly", "semi-monthly", "monthly", "quarterly", "yearly", "custom"];
@@ -14,11 +18,14 @@ type RecurringDraft = Omit<RecurringRule, "createdAt" | "updatedAt" | "endDate" 
   endDate: string;
   accountId?: string;
   categoryId?: string;
+  payee: string;
+  recommendationId?: string;
 };
 
 const blankRule = (accountId?: string, categoryId?: string): RecurringDraft => ({
   id: "",
   name: "",
+  payee: "",
   transactionType: "expense" as TransactionType,
   amount: 0,
   frequency: "monthly" as Frequency,
@@ -33,7 +40,7 @@ const blankRule = (accountId?: string, categoryId?: string): RecurringDraft => (
   active: true
 });
 
-export const RecurringScreen = ({ data, mutate }: { data: AppData; mutate: MutateFinanceData }) => {
+export const RecurringScreen = ({ data, mutate, review }: { data: AppData; mutate: MutateFinanceData; review: SubscriptionReview }) => {
   const [draft, setDraft] = useState<RecurringDraft>(() => blankRule(data.accounts[0]?.id, data.categories[0]?.id));
   const [ruleModalOpen, setRuleModalOpen] = useState(false);
   const editing = Boolean(draft.id);
@@ -45,9 +52,24 @@ export const RecurringScreen = ({ data, mutate }: { data: AppData; mutate: Mutat
     setRuleModalOpen(true);
   };
 
+  const openRecommendedRule = ({ id, name, charge }: SuggestedSubscription) => {
+    setDraft({
+      ...blankRule(charge.accountId, charge.categoryId),
+      recommendationId: id,
+      name,
+      payee: data.payees.find((payee) => payee.id === charge.payeeId)?.name ?? "",
+      amount: charge.amount,
+      startDate: charge.date,
+      tags: charge.tags,
+      notes: charge.notes
+    });
+    setRuleModalOpen(true);
+  };
+
   const openEditRule = (rule: RecurringRule) => {
     setDraft({
       ...rule,
+      payee: data.payees.find((payee) => payee.id === rule.payeeId)?.name ?? "",
       accountId: rule.accountId || undefined,
       categoryId: rule.categoryId || undefined,
       endDate: rule.endDate ?? "",
@@ -62,8 +84,10 @@ export const RecurringScreen = ({ data, mutate }: { data: AppData; mutate: Mutat
   };
 
   const saveRule = async () => {
+    const { payee, ...fields } = draft;
     const body = JSON.stringify({
-      ...draft,
+      ...fields,
+      ...payeeInput(data, draft.transactionType === "expense" ? payee : ""),
       amount: Number(draft.amount),
       customIntervalDays: Number(draft.customIntervalDays),
       endDate: draft.endDate || undefined,
@@ -110,6 +134,7 @@ export const RecurringScreen = ({ data, mutate }: { data: AppData; mutate: Mutat
 
   return (
     <div className="screen-stack recurring-screen">
+      <SubscriptionRecommendations data={data} review={review} mutate={mutate} onAdd={openRecommendedRule} />
       <Panel
         title="Recurring rules"
         className="recurring-primary-panel"
@@ -220,6 +245,9 @@ export const RecurringScreen = ({ data, mutate }: { data: AppData; mutate: Mutat
                 ))}
               </select>
             </Field>
+            {draft.transactionType === "expense" && (
+              <PayeeField data={data} value={draft.payee} change={(payee) => setDraft({ ...draft, payee })} />
+            )}
             <Field label="Amount">
               <input
                 type="number"

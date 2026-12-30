@@ -32,7 +32,7 @@ import { createEmptyData, createSeedData } from "../src/shared/seed";
 const configuredDataDir = process.env.DATA_DIR || path.resolve(process.cwd(), "data");
 const dbFile = process.env.DATABASE_PATH || process.env.SQLITE_PATH || path.join(configuredDataDir, "the-safe.db");
 const legacyJsonFile = process.env.LEGACY_JSON_FILE || path.join(configuredDataDir, "the-safe-data.json");
-const schemaVersion = 7;
+const schemaVersion = 8;
 type BudgetData = Pick<AppData, "budgets" | "budgetPlans" | "budgetAssignments">;
 const isBudgetMonth = (period: unknown): period is string =>
   typeof period === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(period);
@@ -497,6 +497,10 @@ export class LocalStore {
           deleted_at TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS subscription_dismissals (
+          id TEXT PRIMARY KEY NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_accounts_archived ON accounts(archived);
         CREATE INDEX IF NOT EXISTS idx_categories_type ON categories(type);
         CREATE INDEX IF NOT EXISTS idx_transactions_account_date ON transactions(account_id, date);
@@ -514,6 +518,10 @@ export class LocalStore {
       ensureTransactionColumns();
       ensureMonthlyReviewTable();
       migrateBudgets();
+      const ruleColumns = this.db.prepare("PRAGMA table_info(recurring_rules)").all() as Row[];
+      if (!ruleColumns.some((column) => column.name === "payee_id")) {
+        this.db.exec("ALTER TABLE recurring_rules ADD COLUMN payee_id TEXT REFERENCES payees(id)");
+      }
 
       this.db.prepare("INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('schema_version', ?)").run(String(schemaVersion));
       this.db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(schemaVersion, now());
@@ -558,6 +566,7 @@ export class LocalStore {
     const recurringRuleVersions = (this.db.prepare("SELECT * FROM recurring_rule_versions ORDER BY recurring_rule_id, version_number").all() as Row[]).map(
       this.rowToRecurringRuleVersion
     );
+    const subscriptionDismissals = this.db.prepare("SELECT id FROM subscription_dismissals ORDER BY id").pluck().all() as string[];
     const transactions = (this.db.prepare(`SELECT * FROM transactions${whereActive} ORDER BY date DESC, created_at DESC`).all() as Row[]).map((row) =>
       this.rowToTransaction(row, transactionTagMap.get(String(row.id)) ?? [])
     );
@@ -589,6 +598,7 @@ export class LocalStore {
       budgetAssignments,
       recurringRules,
       recurringRuleVersions,
+      subscriptionDismissals,
       reconciliationRecords,
       monthlyReviews,
       settings,
@@ -669,6 +679,7 @@ export class LocalStore {
     return {
       id: String(row.id),
       name: String(row.name),
+      payeeId: row.payee_id ? String(row.payee_id) : undefined,
       transactionType: String(row.transaction_type) as TransactionType,
       amount: money(Number(row.amount_cents)),
       frequency: String(row.frequency) as Frequency,
@@ -827,11 +838,12 @@ export class LocalStore {
       DELETE FROM transfers;
       DELETE FROM transaction_tags;
       DELETE FROM transactions;
-      DELETE FROM payees;
+      DELETE FROM subscription_dismissals;
       DELETE FROM recurring_rule_tags;
       DELETE FROM allocation_rules;
       DELETE FROM recurring_rule_versions;
       DELETE FROM recurring_rules;
+      DELETE FROM payees;
       DELETE FROM tags;
       DELETE FROM categories;
       DELETE FROM accounts;
@@ -910,12 +922,20 @@ export class LocalStore {
       });
     }
 
+    const insertPayee = this.db.prepare("INSERT INTO payees (id, name, name_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?)");
+    for (const payee of data.payees) {
+      insertPayee.run(payee.id, payee.name, nameKey(payee.name), payee.createdAt || timestamp, payee.updatedAt || timestamp);
+    }
+
+    const insertDismissal = this.db.prepare("INSERT INTO subscription_dismissals (id) VALUES (?)");
+    for (const id of data.subscriptionDismissals ?? []) insertDismissal.run(id);
+
     const insertRecurringRule = this.db.prepare(
       `INSERT INTO recurring_rules (
-        id, name, transaction_type, amount_cents, frequency, custom_interval_days, start_date, end_date, account_id, category_id,
+        id, name, payee_id, transaction_type, amount_cents, frequency, custom_interval_days, start_date, end_date, account_id, category_id,
         notes, active, created_at, updated_at, deleted_at
       ) VALUES (
-        @id, @name, @transactionType, @amountCents, @frequency, @customIntervalDays, @startDate, @endDate, @accountId, @categoryId,
+        @id, @name, @payeeId, @transactionType, @amountCents, @frequency, @customIntervalDays, @startDate, @endDate, @accountId, @categoryId,
         @notes, @active, @createdAt, @updatedAt, @deletedAt
       )`
     );
@@ -931,6 +951,7 @@ export class LocalStore {
       insertRecurringRule.run({
         id: rule.id,
         name: rule.name,
+        payeeId: nullable(rule.payeeId),
         transactionType: rule.transactionType,
         amountCents: cents(rule.amount),
         frequency: rule.frequency,
@@ -990,11 +1011,6 @@ export class LocalStore {
         createdAt: normalizeTimestamp(version.createdAt, timestamp),
         replacedAt: nullable(version.replacedAt)
       });
-    }
-
-    const insertPayee = this.db.prepare("INSERT INTO payees (id, name, name_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?)");
-    for (const payee of data.payees) {
-      insertPayee.run(payee.id, payee.name, nameKey(payee.name), payee.createdAt || timestamp, payee.updatedAt || timestamp);
     }
 
     const insertTransaction = this.db.prepare(
@@ -1227,6 +1243,11 @@ export class LocalStore {
     assertUnique(errors, "Transfers", data.transfers.map((transfer) => transfer.id));
     assertUnique(errors, "Budgets", data.budgets.map((budget) => budget.id));
     assertUnique(errors, "Recurring rules", data.recurringRules.map((rule) => rule.id));
+    const dismissals = data.subscriptionDismissals ?? [];
+    if (!Array.isArray(dismissals) || dismissals.some((id) => typeof id !== "string" || !/^\d{4}-(0[1-9]|1[0-2]):(add|remove|price):.+$/.test(id))) {
+      throw new Error("Invalid subscription dismissal.");
+    }
+    assertUnique(errors, "Subscription dismissals", dismissals);
     assertUnique(errors, "Reconciliations", data.reconciliationRecords.map((record) => record.id));
     assertUnique(errors, "Monthly reviews", (data.monthlyReviews ?? []).map((review) => review.id));
 
@@ -1348,6 +1369,9 @@ export class LocalStore {
 
     for (const rule of data.recurringRules) {
       if (!rule.name?.trim()) errors.push(`Recurring rule ${rule.id} must have a name.`);
+      if (rule.payeeId && (!payeeIds.has(rule.payeeId) || rule.transactionType !== "expense")) {
+        errors.push(`Recurring rule ${rule.id} has an invalid payee.`);
+      }
       assertEnum(errors, `Recurring rule ${rule.id} transaction type`, rule.transactionType, transactionTypes);
       assertEnum(errors, `Recurring rule ${rule.id} frequency`, rule.frequency, frequencies);
       assertDate(errors, `Recurring rule ${rule.id} start date`, rule.startDate);

@@ -129,7 +129,7 @@ In the app, open `Data & backups` and select `Backup & restore`.
 - Restore accepts a previously exported JSON backup and replaces the current local data file.
 - Use `CSV import & export` to exchange transaction records. Use a JSON backup to preserve the complete ledger.
 
-Make a backup before upgrading. On first launch, SQLite upgrades to schema version 7. Each existing month's spending limits become a named budget assigned only to that month. Restoring an older JSON backup uses the same conversion. Upgrades from before version 6 also add an empty payee field to existing transactions. Use a separate copy of the original database if you switch back to an older build.
+Make a backup before upgrading. On first launch, SQLite upgrades to schema version 8, which adds optional payees to recurring rules and saves monthly subscription dismissals. For upgrades from before version 7, each existing month's spending limits become a named budget assigned only to that month. Restoring an older JSON backup uses the same conversion. Upgrades from before version 6 also add an empty payee field to existing transactions. Use a separate copy of the original database if you switch back to an older build.
 
 Back up the Docker volume manually:
 
@@ -175,6 +175,16 @@ In **Budgets**, select a month and choose **New budget**. Name the budget and ad
 **Change budget** lets you assign an existing budget. A default stays in effect up to the next default change. Monthly overrides take priority. Choose **Use default** to remove an override and return to the default in effect for that month.
 
 **Manage budgets** lists saved budgets and assignments. Editing a budget changes the limits for all months using it, including earlier ones. To change just one month, duplicate the budget and assign the copy to that month. You can delete a budget once it has no assignments.
+
+## Subscription recommendations
+
+Tag expenses and monthly expense rules with **Subscription** or **Subscriptions**. Open **Recurring** or select the recommendation count in **Overview → Monthly Subscriptions**. The review always uses the last completed calendar month, even when browsing another month on Overview.
+
+- **Add** opens an editable monthly rule with the latest tagged charge's payee, amount, account, category, tags, notes and billing date.
+- **Update** changes the amount on a matching monthly rule. Split allocations and conflicting tagged prices are left for manual review.
+- **Disable** asks for confirmation when a tagged monthly rule was due last month, is still scheduled this month and has no matching expense. Check that all charges have been imported before disabling a rule.
+
+An explicit rule link takes priority. Otherwise, The Safe matches the account and payee, using the rule name and transaction notes when payee links are missing. An untagged match prevents a removal suggestion. **Dismiss** and **Keep** hide a recommendation for that review month. No action changes recorded transactions or cancels a service with its provider.
 
 ## Implemented Workflows
 
