@@ -5,6 +5,7 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { existsSync } from "fs";
 import { store } from "./store";
+import { removeRecurringRule } from "./recurringRules";
 import { deleteBudgetPlan, removeBudgetAssignment, saveBudgetPlan, setBudgetAssignment } from "./budgets";
 import type {
   Account,
@@ -594,12 +595,14 @@ app.post("/api/recurring-rules", (req, res) => {
 app.put("/api/recurring-rules/:id", (req, res) => {
   const data = store.update((draft) => {
     const index = findIndex(draft.recurringRules, req.params.id);
-    if (index === -1) throw new Error("Recurring rule not found.");
+    if (index === -1 || draft.recurringRules[index].deletedAt) throw new Error("Recurring rule not found.");
     const existing = draft.recurringRules[index];
     const { payeeName, ...fields } = req.body;
     draft.recurringRules[index] = {
       ...existing,
       ...fields,
+      id: existing.id,
+      deletedAt: existing.deletedAt,
       payeeId: (fields.transactionType ?? existing.transactionType) === "expense" ? resolvePayee(draft, req.body, existing.payeeId) : undefined,
       amount: requireNumber(req.body.amount, existing.amount),
       customIntervalDays: req.body.customIntervalDays ? requireNumber(req.body.customIntervalDays) : existing.customIntervalDays,
@@ -620,13 +623,10 @@ app.put("/api/recurring-rules/:id", (req, res) => {
 });
 
 app.delete("/api/recurring-rules/:id", (req, res) => {
-  const data = store.update((draft) => {
-    const rule = draft.recurringRules.find((item) => item.id === req.params.id);
-    if (!rule) throw new Error("Recurring rule not found.");
-    rule.active = false;
-    rule.updatedAt = now();
-  });
-  res.json(data);
+  // Older open tabs send a bare DELETE when the user confirms Disable.
+  const action = req.query.action ?? "disable";
+  if (action !== "disable" && action !== "delete") throw new Error("Unknown recurring rule action.");
+  res.json(store.update((draft) => removeRecurringRule(draft, req.params.id, action)));
 });
 
 app.post("/api/reconciliations", (req, res) => {

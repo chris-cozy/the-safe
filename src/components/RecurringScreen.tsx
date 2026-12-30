@@ -7,8 +7,9 @@ import { currency, todayIso } from "../shared/finance";
 import { payeeInput } from "../shared/payees";
 import type { SuggestedSubscription, SubscriptionReview } from "../shared/subscriptions";
 import { PayeeField } from "./Payees";
+import { RecurringRuleActions } from "./RecurringRuleActions";
 import { SubscriptionRecommendations } from "./SubscriptionRecommendations";
-import { AsyncButton, ConfirmButton, EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
+import { AsyncButton, EmptyState, Field, Modal, Panel, StatusPill } from "./Common";
 
 const frequencies: Frequency[] = ["weekly", "bi-weekly", "semi-monthly", "monthly", "quarterly", "yearly", "custom"];
 const recurringTypes: TransactionType[] = ["income", "expense", "transfer", "refund", "adjustment", "investment_contribution"];
@@ -185,17 +186,9 @@ export const RecurringScreen = ({ data, mutate, review }: { data: AppData; mutat
                     <td className="actions-cell recurring-actions-cell">
                       <button className="button small ghost" onClick={() => openEditRule(rule)} title="Edit rule" type="button">
                         <Pencil size={15} />
-                        Edit Rule
+                        Edit
                       </button>
-                      {rule.active && (
-                        <ConfirmButton
-                          label="Disable rule"
-                          prompt={"Disable " + rule.name + "? Existing transactions will stay intact."}
-                          onConfirm={() => mutate("/api/recurring-rules/" + rule.id, { method: "DELETE" })}
-                        >
-                          <Trash2 size={15} />
-                        </ConfirmButton>
-                      )}
+                      <RecurringRuleActions rule={rule} mutate={mutate} />
                     </td>
                   </tr>
                 ))}

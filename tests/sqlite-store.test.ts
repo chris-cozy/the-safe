@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { assignPayee, mergePayees, resolvePayee, savePayee } from "../server/payees";
+import { removeRecurringRule } from "../server/recurringRules";
 import { existsSync, mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
@@ -358,6 +359,31 @@ describe("SQLite local store", () => {
     const restored = store.replace(legacyBackup as AppData);
 
     expect(restored.monthlyReviews).toEqual([]);
+  });
+
+  it.each([true, false])("deletes a rule with active=%s while preserving its transactions and history", async (active) => {
+    const { store, LocalStore } = await import("../server/store");
+    const before = store.get();
+    const transaction = before.transactions.find((entry) => entry.recurringRuleId)!;
+    const id = transaction.recurringRuleId!;
+    const version = before.recurringRuleVersions!.find((entry) => entry.recurringRuleId === id)!;
+    if (!active) {
+      const disabled = store.update((draft) => removeRecurringRule(draft, id, "disable"));
+      expect(disabled.recurringRules.find((rule) => rule.id === id)).toMatchObject({ active: false, deletedAt: undefined });
+    }
+
+    const result = store.update((draft) => removeRecurringRule(draft, id, "delete"));
+    expect(result.recurringRules).toEqual(before.recurringRules.filter((rule) => rule.id !== id));
+    expect(result.transactions).toEqual(before.transactions);
+    expect(new LocalStore().get().recurringRules).toEqual(result.recurringRules);
+    expect(() => store.update((draft) => removeRecurringRule(draft, id, "delete"))).toThrow(/not found/);
+
+    const backup = store.get({ includeDeleted: true });
+    expect(backup.recurringRules.find((rule) => rule.id === id)).toMatchObject({ active: false, deletedAt: expect.any(String) });
+    expect(backup.recurringRuleVersions!.find((entry) => entry.id === version.id)?.amount).toBe(version.amount);
+    const restored = store.replace(backup);
+    expect(restored.recurringRules).toEqual(result.recurringRules);
+    expect(restored.transactions).toEqual(before.transactions);
   });
 
   it("creates a new recurring version when a rule changes", async () => {

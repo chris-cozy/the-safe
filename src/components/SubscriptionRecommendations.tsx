@@ -3,7 +3,8 @@ import type { MutateFinanceData } from "../api";
 import { currency, friendlyMonthLabel } from "../shared/finance";
 import type { SuggestedSubscription, SubscriptionReview } from "../shared/subscriptions";
 import type { AppData } from "../shared/types";
-import { AsyncButton, ConfirmButton, Panel, StatusPill } from "./Common";
+import { AsyncButton, Panel, StatusPill } from "./Common";
+import { RecurringRuleActions } from "./RecurringRuleActions";
 import { shortDate } from "./Visuals";
 
 type Props = {
@@ -73,14 +74,7 @@ export function SubscriptionRecommendations({ data, review, mutate, onAdd }: Pro
                     </AsyncButton>
                   )}
                   {item.kind === "remove" && (
-                    <ConfirmButton
-                      label="Disable rule"
-                      className="button small danger"
-                      prompt={`Disable ${name}? Check that all ${friendlyMonthLabel(review.period)} charges have been recorded. Existing transactions will stay intact.`}
-                      onConfirm={() => mutate(`/api/recurring-rules/${item.rule.id}`, { method: "DELETE" })}
-                    >
-                      Disable
-                    </ConfirmButton>
+                    <RecurringRuleActions rule={item.rule} mutate={mutate} reviewMonth={friendlyMonthLabel(review.period)} />
                   )}
                   <AsyncButton
                     className="button small ghost"

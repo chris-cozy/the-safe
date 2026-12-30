@@ -105,7 +105,7 @@ describe("Subscription recommendations", () => {
     expect(review([charge], [rule, { ...rule, id: "duplicate" }])).toEqual([]);
   });
 
-  it("only suggests disabling monthly rules in the subscription category due in both months", () => {
+  it("only suggests removing monthly rules in the subscription category due in both months", () => {
     const variations: Partial<RecurringRule>[] = [
       { active: false }, { categoryId: undefined }, { frequency: "yearly" }, { transactionType: "income" },
       { startDate: "2026-01-10" }, { endDate: "2026-01-15" }, { deletedAt: "2025-12-31" }
@@ -116,6 +116,18 @@ describe("Subscription recommendations", () => {
     ]);
     expect(review([charge], [{ ...rule, frequency: "yearly" }])).toEqual([]);
     expect(review([charge], [{ ...rule, startDate: "2026-01-10" }])).toEqual([]);
+  });
+
+  it("offers deletion separately for active rules, disabled rules and possible removals", () => {
+    const data = ledger([], [rule, { ...rule, id: "old", active: false }]);
+    const review = subscriptionRecommendations(data, "2026-01");
+    const html = renderToStaticMarkup(<RecurringScreen data={data} mutate={vi.fn()} review={review} />);
+    const [suggestions, table] = html.split("<table");
+    expect(suggestions).toContain('aria-label="Delete rule"');
+    expect(suggestions).toContain('aria-label="Disable rule"');
+    expect(table.match(/aria-label="Delete rule"/g)).toHaveLength(2);
+    expect(table.match(/aria-label="Disable rule"/g)).toHaveLength(1);
+    expect(table.match(/aria-label="Enable rule"/g)).toHaveLength(1);
   });
 
   it("shares the undismissed count with the dashboard and allows each suggestion to recur next month", () => {

@@ -182,9 +182,11 @@ Set the **Category** of expenses and monthly expense rules to **Subscriptions** 
 
 - **Add** opens an editable monthly rule with the latest subscription charge's payee, amount, account, category, tags, notes and billing date.
 - **Update** changes the amount on a matching monthly rule. Split allocations and conflicting subscription prices are left for manual review.
-- **Disable** asks for confirmation when a monthly rule in the subscription category was due last month, is still scheduled this month and has no matching expense. Check that all charges have been imported before disabling a rule.
+- **Possible removal** appears when a monthly rule in the subscription category was due last month, is still scheduled this month and has no matching expense. Check that all charges have been imported before choosing **Disable** or **Delete**.
 
 An explicit rule link takes priority. Otherwise, The Safe matches the account and payee, using the rule name and transaction notes when payee links are missing. A matching expense in any category prevents a removal suggestion. **Dismiss** and **Keep** hide a recommendation for that review month. No action changes recorded transactions or cancels a service with its provider.
+
+In **Recurring rules**, **Disable** stops projections and keeps the rule available to **Enable** later. **Delete** removes an active or disabled rule from the list and projections after confirmation. The app retains the deleted rule and its version history in full backups to preserve links to past transactions.
 
 ## Implemented Workflows
 
